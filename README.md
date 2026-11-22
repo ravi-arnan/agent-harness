@@ -133,9 +133,12 @@ otherwise fail silently:
 
 ```bash
 skills-doctor                          # audit; exit 1 when there is something to fix
-skills-doctor --top 5                  # rank top 5 skills by metadata token footprint
+skills-doctor diff <skill>             # inspect file/line differences between drifted copies
+skills-doctor --harness claude-code    # audit catalog & budget for a specific harness
+skills-doctor --top 5 --by payload     # rank top 5 skills by activation payload tokens
 skills-doctor --budget 4000            # enforce token budget threshold in CI
 skills-doctor --fix                    # repair mismatched folder names and remove broken symlinks
+skills-doctor --sync --dry-run         # preview replacing duplicate copies with symlinks
 skills-doctor --json                   # machine-readable output
 skills-doctor --project ~/Projects/foo # resolve project roots against another directory
 ```
@@ -146,8 +149,7 @@ Also published standalone on npm as [`agent-skills-doctor`](https://www.npmjs.co
 npx agent-skills-doctor
 ```
 
-It never writes, so it is safe in a hook or CI. `--root <dir>` adds an extra skills
-directory, and `--no-global` or `--no-project` narrow the scan.
+It never writes unless `--fix` or `--sync` is passed, so it is safe in a hook or CI. `--root <dir>` adds an extra skills directory, `--ignore <name>` suppresses known exceptions, `.skills-doctor.json` stores project defaults, and `--no-global` or `--no-project` narrow the scan.
 
 ## What is deliberately not in this repo
 

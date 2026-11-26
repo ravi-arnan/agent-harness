@@ -5,7 +5,7 @@ description: Digunakan saat pengguna mengetik /monitor atau meminta untuk memant
 
 # Google Accounts & Quota Monitor
 
-Workflow ini memantau kuota pemakaian model (Gemini Models, Claude & GPT Models, Gemini 4 Argon) beserta waktu refresh dari semua akun Google yang terdaftar di sistem Antigravity.
+Workflow ini memantau kuota pemakaian model (Gemini Models, Claude & GPT Models) beserta waktu refresh dari semua akun Google yang terdaftar di sistem Antigravity.
 
 ---
 
@@ -16,10 +16,16 @@ Workflow ini memantau kuota pemakaian model (Gemini Models, Claude & GPT Models,
    ```bash
    agy-monitor
    ```
-   Atau untuk format data terstruktur:
-   ```bash
-   agy-monitor --json
-   ```
+   Atau format alternatif:
+   - Format tabel rapi: `agy-monitor --table`
+   - Format ringkas satu baris (prompt / status bar): `agy-monitor --short`
+   - Format data terstruktur: `agy-monitor --json`
+
+2. **Perintah & Otomasi Cepat**:
+   - Jalankan agy dengan akun paling lega otomatis: `agy-smart` (atau `agy-accounts run auto`)
+   - Ubah label/nama akun: `agy-accounts rename <id> <nama_baru>`
+   - Ganti akun default: `agy-accounts default <id>`
+   - Buka worktree terisolasi: `agy-wt <branch>` atau `agy-wt -a <id> <branch>`
 
 2. **Analisis Output Kuota**:
    - Tampilkan tabel rekapitulasi kuota untuk seluruh akun (Gemini 5-hour limit, weekly limit, Claude/GPT limit, dan countdown refresh).

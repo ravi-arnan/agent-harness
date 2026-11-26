@@ -76,6 +76,11 @@ const LINKS = [
   ['~/.local/bin/tasks', 'tasks/cli.mjs'],
   // Read-only audit of every skills root on the machine.
   ['~/.local/bin/skills-doctor', 'skills-doctor/cli.mjs'],
+  // Antigravity CLI multi-account manager, quota monitor, and worktree helper.
+  ['~/.local/bin/agy-accounts', 'harnesses/antigravity/bin/agy-accounts'],
+  ['~/.local/bin/agy-monitor', 'harnesses/antigravity/bin/agy-accounts'],
+  ['~/.local/bin/agy-smart', 'harnesses/antigravity/bin/agy-accounts'],
+  ['~/.local/bin/agy-wt', 'harnesses/antigravity/bin/agy-wt'],
 ];
 
 // Generated files. mode:

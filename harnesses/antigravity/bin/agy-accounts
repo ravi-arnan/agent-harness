@@ -1,0 +1,835 @@
+#!/usr/bin/env python3
+"""
+agy-accounts: Legal, secure multi-account manager & quota monitor for Google Antigravity CLI.
+"""
+
+import sys
+import os
+import json
+import subprocess
+import re
+import shutil
+import urllib.request
+from datetime import datetime, timezone
+import concurrent.futures
+from pathlib import Path
+
+CONFIG_DIR = Path.home() / ".config" / "agy-accounts"
+CONFIG_FILE = CONFIG_DIR / "accounts.json"
+PROFILES_DIR = CONFIG_DIR / "profiles"
+
+# ANSI Colors
+CLR_CYAN = "\033[36m"
+CLR_GREEN = "\033[32m"
+CLR_YELLOW = "\033[33m"
+CLR_RED = "\033[1;31m"
+CLR_BOLD = "\033[1m"
+CLR_RESET = "\033[0m"
+
+def ensure_config():
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    PROFILES_DIR.mkdir(parents=True, exist_ok=True)
+    if not CONFIG_FILE.exists():
+        initial = {
+            "default": "main",
+            "accounts": [
+                {
+                    "id": "main",
+                    "name": "Akun Utama",
+                    "email": "-",
+                    "type": "default"
+                }
+            ]
+        }
+        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(initial, f, indent=2)
+        CONFIG_FILE.chmod(0o600)
+
+def load_config():
+    ensure_config()
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception as e:
+        sys.stderr.write(f"Error reading {CONFIG_FILE}: {e}\n")
+        return {"default": "main", "accounts": []}
+
+def save_config(cfg):
+    ensure_config()
+    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+    CONFIG_FILE.chmod(0o600)
+
+def get_profile_passphrase(profile_dir):
+    pass_file = profile_dir / ".keyring_pass"
+    if pass_file.exists():
+        return pass_file.read_text().strip()
+    import secrets
+    pw = secrets.token_hex(16)
+    pass_file.write_text(pw)
+    pass_file.chmod(0o600)
+    return pw
+
+def is_profile_logged_in(profile_dir):
+    try:
+        passphrase = get_profile_passphrase(profile_dir)
+        data_dir = profile_dir / "data"
+        script = (
+            f'export XDG_DATA_HOME="{data_dir}"; '
+            f'eval $(echo -n "{passphrase}" | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null); '
+            'gnome-keyring-daemon --start --components=secrets >/dev/null 2>&1; '
+            'secret-tool lookup service gemini username antigravity'
+        )
+        cmd = ["dbus-run-session", "--", "sh", "-c", script]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=3)
+        return bool(res.stdout.strip())
+    except Exception:
+        return False
+
+def get_profile_env_cmd(profile_dir):
+    home_dir = profile_dir / "home"
+    data_dir = profile_dir / "data"
+    cfg_dir = profile_dir / "config"
+    home_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    
+    passphrase = get_profile_passphrase(profile_dir)
+    script = (
+        f'export HOME="{home_dir}"; '
+        f'export XDG_DATA_HOME="{data_dir}"; '
+        f'export XDG_CONFIG_HOME="{cfg_dir}"; '
+        f'eval $(echo -n "{passphrase}" | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null); '
+        'gnome-keyring-daemon --start --components=secrets >/dev/null 2>&1; '
+        'exec agy "$@"'
+    )
+    return ["dbus-run-session", "--", "sh", "-c", script, "sh"]
+
+def fetch_account_tier(acc):
+    acc_id = acc.get("id")
+    acc_type = acc.get("type", "profile")
+    token = None
+    try:
+        if acc_type == "default":
+            res = subprocess.run(["secret-tool", "lookup", "service", "gemini", "username", "antigravity"], capture_output=True, text=True, timeout=3)
+            if res.stdout.strip():
+                token = json.loads(res.stdout.strip()).get("token", {}).get("access_token")
+        else:
+            profile_dir = PROFILES_DIR / acc_id
+            if profile_dir.exists():
+                passphrase = get_profile_passphrase(profile_dir)
+                data_dir = profile_dir / "data"
+                script = (
+                    f'export XDG_DATA_HOME="{data_dir}"; '
+                    f'eval $(echo -n "{passphrase}" | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null); '
+                    'gnome-keyring-daemon --start --components=secrets >/dev/null 2>&1; '
+                    'secret-tool lookup service gemini username antigravity'
+                )
+                res = subprocess.run(["dbus-run-session", "--", "sh", "-c", script], capture_output=True, text=True, timeout=3)
+                if res.stdout.strip():
+                    token = json.loads(res.stdout.strip()).get("token", {}).get("access_token")
+    except Exception:
+        pass
+
+    if not token:
+        return acc.get("tier", "Free (Preview Pro)")
+
+    req = urllib.request.Request(
+        "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
+        data=b"{}",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "User-Agent": "AntigravityCLI/1.5.9"
+        }
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            data = json.loads(resp.read().decode())
+            cur_tier = data.get("currentTier", {})
+            paid_tier = data.get("paidTier", {})
+            cur_id = cur_tier.get("id", "")
+            paid_id = paid_tier.get("id", "")
+
+            # Prioritize paid tier from Google One subscription
+            if paid_id == "g1-pro-tier" or cur_id == "g1-pro-tier":
+                return "Google AI Pro (Paid)"
+            elif paid_id == "g1-ultra-tier" or cur_id == "g1-ultra-tier":
+                return "Google AI Ultra (Paid)"
+            elif cur_id == "standard-tier":
+                return "Enterprise (GCP)"
+            elif paid_id == "free-tier" or cur_id == "free-tier":
+                return "Free (Preview Pro)"
+            elif cur_id:
+                t_name = cur_tier.get("name", "Custom")
+                return f"{t_name} ({cur_id})"
+    except Exception:
+        pass
+
+    return acc.get("tier", "Free (Preview Pro)")
+
+def color_tier(tier_str):
+    if not tier_str:
+        return "-"
+    if "Paid" in tier_str or "Ultra" in tier_str:
+        return f"{CLR_BOLD}{CLR_GREEN}{tier_str}{CLR_RESET}"
+    elif "Free" in tier_str or "Preview" in tier_str:
+        return f"{CLR_CYAN}{tier_str}{CLR_RESET}"
+    elif "Enterprise" in tier_str:
+        return f"{CLR_YELLOW}{tier_str}{CLR_RESET}"
+    return tier_str
+
+def parse_iso_countdown(iso_str):
+    try:
+        dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+        now = datetime.now(timezone.utc)
+        diff = (dt - now).total_seconds()
+        local_time_str = dt.astimezone().strftime("%H:%M WITA")
+        if diff <= 0:
+            return "Refreshed", local_time_str, 0
+        hours = int(diff // 3600)
+        mins = int((diff % 3600) // 60)
+        if hours > 24:
+            days = hours // 24
+            rem_h = hours % 24
+            return f"dlm {days}h {rem_h}j", local_time_str, diff
+        elif hours > 0:
+            return f"dlm {hours}j {mins}m", local_time_str, diff
+        else:
+            return f"dlm {mins}m", local_time_str, diff
+    except Exception:
+        return "-", "-", 0
+
+def fetch_quota_for_account(acc):
+    acc_id = acc.get("id")
+    acc_type = acc.get("type", "profile")
+    acc_name = acc.get("name", acc_id)
+    acc_email = acc.get("email", "-")
+    acc_tier = fetch_account_tier(acc)
+
+    if acc_type == "default":
+        cmd = ["agy", "--print", "/usage"]
+    else:
+        profile_dir = PROFILES_DIR / acc_id
+        if not profile_dir.exists():
+            return {
+                "id": acc_id,
+                "name": acc_name,
+                "email": acc_email,
+                "tier": acc_tier,
+                "status": "error",
+                "error": "Profile folder missing",
+                "gemini_5h": 0, "gemini_weekly": 0,
+                "claude_5h": 0, "claude_weekly": 0,
+                "refresh_gemini_5h": "-", "refresh_claude_5h": "-",
+                "raw_items": []
+            }
+
+        # Check if profile is authenticated before running agy
+        if not is_profile_logged_in(profile_dir):
+            return {
+                "id": acc_id,
+                "name": acc_name,
+                "email": acc_email,
+                "tier": "Belum login",
+                "status": "unauthenticated",
+                "error": "Belum login (jalankan: agy-accounts add " + acc_id + ")",
+                "gemini_5h": 0, "gemini_weekly": 0,
+                "claude_5h": 0, "claude_weekly": 0,
+                "refresh_gemini_5h": "-", "refresh_claude_5h": "-",
+                "raw_items": []
+            }
+
+        # Remove stale keyring unavailable marker if present
+        cache_marker = profile_dir / "home" / ".gemini" / "antigravity-cli" / "cache" / "antigravity-keyring-unavailable"
+        if cache_marker.exists():
+            try:
+                cache_marker.unlink()
+            except Exception:
+                pass
+
+        base_cmd = get_profile_env_cmd(profile_dir)
+        cmd = base_cmd + ["--print", "/usage"]
+
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=18)
+        raw_output = res.stdout.strip()
+    except subprocess.TimeoutExpired:
+        return {
+            "id": acc_id,
+            "name": acc_name,
+            "email": acc_email,
+            "tier": acc_tier,
+            "status": "timeout",
+            "error": "Query timed out (18s)",
+            "gemini_5h": 0, "gemini_weekly": 0,
+            "claude_5h": 0, "claude_weekly": 0,
+            "refresh_gemini_5h": "-", "refresh_claude_5h": "-",
+            "raw_items": []
+        }
+    except Exception as e:
+        return {
+            "id": acc_id,
+            "name": acc_name,
+            "email": acc_email,
+            "tier": acc_tier,
+            "status": "error",
+            "error": str(e),
+            "gemini_5h": 0, "gemini_weekly": 0,
+            "claude_5h": 0, "claude_weekly": 0,
+            "refresh_gemini_5h": "-", "refresh_claude_5h": "-",
+            "raw_items": []
+        }
+
+    if "Authentication required" in raw_output or "You are not logged in" in raw_output or "not logged into Antigravity" in raw_output:
+        return {
+            "id": acc_id,
+            "name": acc_name,
+            "email": acc_email,
+            "tier": "Belum login",
+            "status": "unauthenticated",
+            "error": "Belum login (jalankan: agy-accounts login " + acc_id + ")",
+            "gemini_5h": 0, "gemini_weekly": 0,
+            "claude_5h": 0, "claude_weekly": 0,
+            "refresh_gemini_5h": "-", "refresh_claude_5h": "-",
+            "raw_items": []
+        }
+
+    gemini_5h = None
+    gemini_weekly = None
+    claude_5h = None
+    claude_weekly = None
+    refresh_gemini_5h = "-"
+    refresh_claude_5h = "-"
+    min_refresh_secs = 999999999
+    raw_items = []
+
+    for line in raw_output.splitlines():
+        parts = [p.strip() for p in line.split("\t") if p.strip()]
+        if len(parts) >= 4:
+            model_group, limit_name, pct_str, time_str = parts[0], parts[1], parts[2], parts[3]
+            try:
+                pct = int(pct_str.rstrip("%"))
+            except ValueError:
+                continue
+
+            countdown, local_time, diff_sec = parse_iso_countdown(time_str)
+            raw_items.append({
+                "group": model_group,
+                "limit": limit_name,
+                "percentage": pct,
+                "countdown": countdown,
+                "local_time": local_time,
+                "iso_time": time_str
+            })
+
+            g_lower = model_group.lower()
+            l_lower = limit_name.lower()
+
+            if "gemini" in g_lower:
+                if "five" in l_lower or "5h" in l_lower or "5 hour" in l_lower:
+                    gemini_5h = pct
+                    refresh_gemini_5h = f"{countdown} ({local_time})"
+                    if diff_sec > 0:
+                        min_refresh_secs = min(min_refresh_secs, diff_sec)
+                elif "weekly" in l_lower:
+                    gemini_weekly = pct
+            elif "claude" in g_lower or "gpt" in g_lower:
+                if "five" in l_lower or "5h" in l_lower or "5 hour" in l_lower:
+                    claude_5h = pct
+                    refresh_claude_5h = f"{countdown} ({local_time})"
+                    if diff_sec > 0:
+                        min_refresh_secs = min(min_refresh_secs, diff_sec)
+                elif "weekly" in l_lower:
+                    claude_weekly = pct
+
+    return {
+        "id": acc_id,
+        "name": acc_name,
+        "email": acc_email,
+        "tier": acc_tier,
+        "status": "ok",
+        "gemini_5h": gemini_5h if gemini_5h is not None else 0,
+        "gemini_weekly": gemini_weekly if gemini_weekly is not None else 0,
+        "claude_5h": claude_5h if claude_5h is not None else 0,
+        "claude_weekly": claude_weekly if claude_weekly is not None else 0,
+        "refresh_gemini_5h": refresh_gemini_5h,
+        "refresh_claude_5h": refresh_claude_5h,
+        "raw_items": raw_items
+    }
+
+def color_pct(pct):
+    if pct is None:
+        return "-"
+    if pct > 60:
+        return f"{CLR_GREEN}{pct:3d}%{CLR_RESET}"
+    elif pct >= 20:
+        return f"{CLR_YELLOW}{pct:3d}%{CLR_RESET}"
+    else:
+        return f"{CLR_RED}{pct:3d}%{CLR_RESET}"
+
+def cmd_monitor(args):
+    cfg = load_config()
+    accounts = cfg.get("accounts", [])
+    if not accounts:
+        print("Belum ada akun terdaftar di ~/.config/agy-accounts/accounts.json.")
+        print("Gunakan: agy-accounts add <id> [nama]")
+        return
+
+    is_json = "--json" in args
+    is_short = "--short" in args or "-s" in args or "--compact" in args
+
+    if not is_json and not is_short:
+        print(f"{CLR_BOLD}Mengambil status kuota ({len(accounts)} akun Google)...{CLR_RESET}\n")
+
+    results = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
+        future_to_acc = {executor.submit(fetch_quota_for_account, acc): acc for acc in accounts}
+        for future in concurrent.futures.as_completed(future_to_acc):
+            results.append(future.result())
+
+    # Sort results by account order in config
+    order_map = {acc["id"]: i for i, acc in enumerate(accounts)}
+    results.sort(key=lambda r: order_map.get(r["id"], 999))
+
+    # Auto-sync live tier to accounts.json if changed
+    tier_changed = False
+    for r in results:
+        if r['status'] == 'ok' and r.get('tier'):
+            target_acc = next((a for a in cfg.get("accounts", []) if a["id"] == r["id"]), None)
+            if target_acc and target_acc.get("tier") != r["tier"]:
+                target_acc["tier"] = r["tier"]
+                tier_changed = True
+    if tier_changed:
+        save_config(cfg)
+
+    if is_json:
+        print(json.dumps(results, indent=2))
+        return
+
+    best_acc = None
+    best_score = -1
+
+    for r in results:
+        if r['status'] == 'ok':
+            is_pro = 20 if "Paid" in r.get("tier", "") else 0
+            score = (r['gemini_5h'] * 3) + (r['claude_5h'] * 2) + r['gemini_weekly'] + is_pro
+            if score > best_score:
+                best_score = score
+                best_acc = r
+
+    if is_short:
+        items = []
+        for r in results:
+            aid = r['id']
+            if r['status'] == 'ok':
+                pct = r['gemini_5h']
+                pro_tag = " [Pro]" if "Paid" in r.get("tier", "") else ""
+                ref_time = ""
+                if r['refresh_gemini_5h'] != "-":
+                    m_time = re.search(r'dlm\s+([0-9a-z\s]+)\s*\(', r['refresh_gemini_5h'])
+                    if m_time:
+                        ref_time = f" ({m_time.group(1).strip()})"
+                items.append(f"[{aid}{pro_tag}: {color_pct(pct)}{ref_time}]")
+            else:
+                items.append(f"[{aid}: offline]")
+        summary = " ".join(items)
+        if best_acc and best_acc['status'] == 'ok':
+            summary += f" -> Best: {CLR_GREEN}{best_acc['id']}{CLR_RESET}"
+        print(summary)
+        return
+
+    use_table = "--table" in args
+
+    if use_table:
+        col_acc = 18
+        col_email = 26
+        col_tier = 22
+        col_gemini = 21
+        col_claude = 21
+        col_refresh = 24
+
+        sep = "+" + "-" * (col_acc + 2) + "+" + "-" * (col_email + 2) + "+" + "-" * (col_tier + 2) + "+" + "-" * (col_gemini + 2) + "+" + "-" * (col_claude + 2) + "+" + "-" * (col_refresh + 2) + "+"
+        
+        print(sep)
+        header = (
+            f"| {'Akun':<{col_acc}} "
+            f"| {'Email Google':<{col_email}} "
+            f"| {'Tier':<{col_tier}} "
+            f"| {'Gemini (5h / Wk)':<{col_gemini}} "
+            f"| {'Claude/GPT (5h/W)':<{col_claude}} "
+            f"| {'Next Refresh (Gemini)':<{col_refresh}} |"
+        )
+        print(header)
+        print(sep)
+
+        for r in results:
+            label = f"{r['name']} ({r['id']})"
+            if len(label) > col_acc:
+                label = label[:col_acc - 2] + ".."
+            email_str = r['email']
+            if len(email_str) > col_email:
+                email_str = email_str[:col_email - 2] + ".."
+            tier_str = r.get('tier', '-')
+            if len(tier_str) > col_tier:
+                tier_str = tier_str[:col_tier - 2] + ".."
+
+            if r['status'] == 'ok':
+                ref_str = r['refresh_gemini_5h']
+                if len(ref_str) > col_refresh:
+                    ref_str = ref_str[:col_refresh - 2] + ".."
+                print(f"| {label:<{col_acc}} | {email_str:<{col_email}} | {tier_str:<{col_tier}} | {r['gemini_5h']:>3}% / {r['gemini_weekly']:>3}%         | {r['claude_5h']:>3}% / {r['claude_weekly']:>3}%         | {ref_str:<{col_refresh}} |")
+            else:
+                err_msg = r['error']
+                total_rem = col_gemini + col_claude + col_refresh + 6
+                if len(err_msg) > total_rem:
+                    err_msg = err_msg[:total_rem - 3] + "..."
+                print(f"| {label:<{col_acc}} | {email_str:<{col_email}} | {tier_str:<{col_tier}} | {CLR_RED}{err_msg:<{total_rem}}{CLR_RESET}|")
+        print(sep)
+    else:
+        # Responsive Card / Block View (anti-wrap on narrow terminals)
+        divider = "-" * 52
+        print(divider)
+        for r in results:
+            acc_id = r["id"]
+            name = r["name"]
+            email = r["email"]
+            tier = r.get("tier", "-")
+
+            if r["status"] == "ok":
+                g_5h = color_pct(r["gemini_5h"])
+                g_wk = color_pct(r["gemini_weekly"])
+                c_5h = color_pct(r["claude_5h"])
+                c_wk = color_pct(r["claude_weekly"])
+                ref = r["refresh_gemini_5h"]
+
+                print(f"{CLR_BOLD}[{acc_id}] {name}{CLR_RESET}")
+                print(f"  Email      : {email}")
+                print(f"  Tier       : {color_tier(tier)}")
+                print(f"  Gemini     : {g_5h} (5-Jam)  |  {g_wk} (Mingguan)")
+                print(f"  Claude/GPT : {c_5h} (5-Jam)  |  {c_wk} (Mingguan)")
+                print(f"  Reset 5-Jam: {ref}")
+            else:
+                err = r.get("error", "Error")
+                print(f"{CLR_BOLD}[{acc_id}] {name}{CLR_RESET}")
+                print(f"  Email      : {email}")
+                print(f"  Tier       : {color_tier(tier)}")
+                print(f"  Status     : {CLR_RED}{err}{CLR_RESET}")
+            print(divider)
+
+    if best_acc and best_acc['status'] == 'ok':
+        print(f"\n{CLR_BOLD}Rekomendasi Akun Saat Ini:{CLR_RESET}")
+        print(f"  -> {CLR_GREEN}{best_acc['name']} [{best_acc['id']}]{CLR_RESET} ({best_acc['email']})")
+        rec_parts = [
+            f"Gemini 5-Jam {best_acc['gemini_5h']}%",
+            f"Claude/GPT {best_acc['claude_5h']}%",
+        ]
+        print(f"     Sisa Kuota: {', '.join(rec_parts)}")
+    print("\nPetunjuk Perintah:")
+    print("  - Buka CLI akun    : agy-accounts run <id>")
+    print("  - Tambah akun baru : agy-accounts add <id> [nama]")
+    print("  - Monitor berkala  : agy-monitor")
+
+def cmd_list(args):
+    cfg = load_config()
+    accounts = cfg.get("accounts", [])
+    print(f"Daftar Akun Terdaftar ({len(accounts)}):")
+    for a in accounts:
+        def_mark = " (DEFAULT)" if a.get("id") == cfg.get("default") else ""
+        tier = a.get("tier", "Free (Preview Pro)")
+        print(f"  [{a['id']}]{def_mark} {a.get('name')} - {a.get('email')} | Tier: {tier} (tipe: {a.get('type')})")
+
+def cmd_add(args):
+    if len(args) < 1:
+        print("Penggunaan: agy-accounts add <id> [nama_label]")
+        print("Contoh:     agy-accounts add acc2 'Akun Kantor'")
+        return
+
+    acc_id = args[0].strip().lower()
+    acc_name = args[1].strip() if len(args) > 1 else acc_id
+    cfg = load_config()
+
+    existing = [a for a in cfg.get("accounts", []) if a["id"] == acc_id]
+    if existing and "--force" not in args and not sys.argv[1].lower().startswith("log"):
+        print(f"Akun dengan ID '{acc_id}' sudah terdaftar.")
+        ans = input("Apakah ingin login ulang untuk akun ini? (y/N): ")
+        if ans.lower() != 'y':
+            return
+
+    profile_dir = PROFILES_DIR / acc_id
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    home_dir = profile_dir / "home"
+    data_dir = profile_dir / "data"
+    cfg_dir = profile_dir / "config"
+    home_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(profile_dir, 0o700)
+
+    # Clean stale keyrings / cache if re-adding
+    cache_marker = home_dir / ".gemini" / "antigravity-cli" / "cache" / "antigravity-keyring-unavailable"
+    if cache_marker.exists():
+        try:
+            cache_marker.unlink()
+        except Exception:
+            pass
+
+    keyrings_dir = data_dir / "keyrings"
+    if keyrings_dir.exists():
+        import shutil
+        shutil.rmtree(keyrings_dir, ignore_errors=True)
+    keyrings_dir.mkdir(parents=True, exist_ok=True)
+
+    passphrase = get_profile_passphrase(profile_dir)
+
+    print(f"\nMemulai alur otentikasi resmi untuk profil '{acc_id}'...")
+    print("Browser akan terbuka otomatis dengan halaman Sign-In Google resmi.")
+    print("Silakan login ke akun Google yang diinginkan.\n")
+    print("Setelah login berhasil di CLI Antigravity, ketik /exit untuk selesai.\n")
+
+    add_script = (
+        f'export HOME="{home_dir}"; '
+        f'export XDG_DATA_HOME="{data_dir}"; '
+        f'export XDG_CONFIG_HOME="{cfg_dir}"; '
+        f'eval $(echo -n "{passphrase}" | gnome-keyring-daemon --login); '
+        'eval $(gnome-keyring-daemon --start --components=secrets); '
+        'exec agy "$@"'
+    )
+    base_cmd = ["dbus-run-session", "--", "sh", "-c", add_script, "sh"]
+    try:
+        # Run interactive agy session in isolated profile
+        subprocess.run(base_cmd, check=True)
+    except Exception as e:
+        print(f"Error saat menjalankan sesi login: {e}")
+        return
+
+    # Try to detect email from logs in profile
+    detected_email = "-"
+    log_dir = profile_dir / "home" / ".gemini" / "antigravity-cli" / "log"
+    if log_dir.exists():
+        logs = sorted(log_dir.glob("cli-*.log"), key=os.path.getmtime, reverse=True)
+        for lg in logs[:3]:
+            try:
+                content = lg.read_text(encoding="utf-8", errors="ignore")
+                m = re.search(r'email=([^\s,]+@[^\s,]+)', content)
+                if m:
+                    detected_email = m.group(1)
+                    break
+            except Exception:
+                pass
+
+    if detected_email == "-":
+        user_email = input(f"Masukkan email untuk profil '{acc_id}' (opsional): ").strip()
+        if user_email:
+            detected_email = user_email
+
+    # Update config
+    new_acc = {
+        "id": acc_id,
+        "name": acc_name,
+        "email": detected_email,
+        "type": "profile"
+    }
+    detected_tier = fetch_account_tier(new_acc)
+    new_acc["tier"] = detected_tier
+
+    accounts = [a for a in cfg.get("accounts", []) if a["id"] != acc_id]
+    accounts.append(new_acc)
+    cfg["accounts"] = accounts
+    save_config(cfg)
+
+    print(f"\nBerhasil mendaftarkan akun '{acc_id}' ({detected_email}) [Tier: {detected_tier}]!")
+    print(f"Gunakan 'agy-accounts run {acc_id}' untuk menggunakan profil ini.")
+    print("Jalankan 'agy-monitor' untuk melihat dashboard kuota.")
+
+def cmd_run(args):
+    if len(args) < 1:
+        print("Penggunaan: agy-accounts run <id|auto> [-w branch] [opsi_agy...]")
+        return
+    acc_id = args[0]
+    extra_args = args[1:]
+
+    cfg = load_config()
+    accounts = cfg.get("accounts", [])
+    if not accounts:
+        print("Belum ada akun terdaftar.")
+        return
+
+    # Auto-select best account
+    if acc_id.lower() in ("auto", "best", "smart"):
+        print(f"{CLR_BOLD}Mencari akun dengan kuota paling optimal...{CLR_RESET}")
+        results = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
+            future_to_acc = {executor.submit(fetch_quota_for_account, a): a for a in accounts}
+            for future in concurrent.futures.as_completed(future_to_acc):
+                results.append(future.result())
+
+        best_acc = None
+        best_score = -1
+        for r in results:
+            if r['status'] == 'ok':
+                is_pro = 20 if "Paid" in r.get("tier", "") else 0
+                score = (r['gemini_5h'] * 3) + (r['claude_5h'] * 2) + r['gemini_weekly'] + is_pro
+                if score > best_score:
+                    best_score = score
+                    best_acc = r
+
+        if not best_acc or best_acc['gemini_5h'] <= 0:
+            if best_acc:
+                print(f"{CLR_YELLOW}Perhatian: Kuota Gemini pada akun terbaik [{best_acc['id']}] habis ({best_acc['gemini_5h']}%).{CLR_RESET}")
+            else:
+                best_acc = next((a for a in accounts if a["id"] == cfg.get("default")), accounts[0])
+
+        acc_id = best_acc["id"]
+        print(f"Menggunakan akun: {CLR_GREEN}{best_acc.get('name', acc_id)} [{acc_id}]{CLR_RESET} ({best_acc.get('email', '-')}) [Gemini 5h: {best_acc.get('gemini_5h', 0)}%]\n")
+
+    # Check for worktree flag (-w or --worktree)
+    wt_branch = None
+    if "-w" in extra_args:
+        idx = extra_args.index("-w")
+        if idx + 1 < len(extra_args):
+            wt_branch = extra_args[idx + 1]
+            extra_args = extra_args[:idx] + extra_args[idx + 2:]
+    elif "--worktree" in extra_args:
+        idx = extra_args.index("--worktree")
+        if idx + 1 < len(extra_args):
+            wt_branch = extra_args[idx + 1]
+            extra_args = extra_args[:idx] + extra_args[idx + 2:]
+
+    if wt_branch:
+        if shutil.which("git-wt"):
+            cmd = ["git-wt", "switch", "-c", wt_branch, "-x", "agy-accounts", "--", "run", acc_id] + extra_args
+            subprocess.run(cmd)
+            return
+        else:
+            print("Error: Perintah git-wt tidak ditemukan.")
+            return
+
+    acc = next((a for a in cfg.get("accounts", []) if a["id"] == acc_id), None)
+    if not acc:
+        print(f"Akun '{acc_id}' tidak ditemukan di daftar akun.")
+        return
+
+    if acc.get("type") == "default":
+        cmd = ["agy"] + extra_args
+    else:
+        profile_dir = PROFILES_DIR / acc_id
+        if not profile_dir.exists():
+            print(f"Direktori profil '{profile_dir}' tidak ditemukan.")
+            return
+        cmd = get_profile_env_cmd(profile_dir) + extra_args
+
+    subprocess.run(cmd)
+
+def cmd_rename(args):
+    if len(args) < 2:
+        print("Penggunaan: agy-accounts rename <id> <nama_baru>")
+        print("Contoh:     agy-accounts rename acc3 'Akun Pro Kerja'")
+        return
+    acc_id = args[0]
+    new_name = " ".join(args[1:]).strip()
+
+    cfg = load_config()
+    acc = next((a for a in cfg.get("accounts", []) if a["id"] == acc_id), None)
+    if not acc:
+        print(f"Akun '{acc_id}' tidak ditemukan di daftar akun.")
+        return
+
+    old_name = acc.get("name", acc_id)
+    acc["name"] = new_name
+    save_config(cfg)
+    print(f"Label akun '{acc_id}' berhasil diubah: '{old_name}' -> '{new_name}'.")
+
+def cmd_default(args):
+    cfg = load_config()
+    if len(args) < 1:
+        print(f"Akun default saat ini: '{cfg.get('default', 'main')}'")
+        print("Penggunaan: agy-accounts default <id>")
+        return
+    acc_id = args[0]
+    acc = next((a for a in cfg.get("accounts", []) if a["id"] == acc_id), None)
+    if not acc:
+        print(f"Akun '{acc_id}' tidak ditemukan di daftar akun.")
+        return
+
+    cfg["default"] = acc_id
+    save_config(cfg)
+    print(f"Akun default berhasil diubah ke '{acc_id}' ({acc.get('name', acc_id)}).")
+
+def cmd_remove(args):
+    if len(args) < 1:
+        print("Penggunaan: agy-accounts remove <id>")
+        return
+    acc_id = args[0]
+    if acc_id == "main":
+        print("Akun 'main' (default OS) tidak dapat dihapus.")
+        return
+
+    cfg = load_config()
+    accounts = [a for a in cfg.get("accounts", []) if a["id"] != acc_id]
+    if len(accounts) == len(cfg.get("accounts", [])):
+        print(f"Akun '{acc_id}' tidak ditemukan.")
+        return
+
+    cfg["accounts"] = accounts
+    save_config(cfg)
+
+    profile_dir = PROFILES_DIR / acc_id
+    if profile_dir.exists():
+        import shutil
+        shutil.rmtree(profile_dir, ignore_errors=True)
+
+    print(f"Akun '{acc_id}' berhasil dihapus.")
+
+def main():
+    prog_name = Path(sys.argv[0]).name
+    if prog_name in ("agy-smart", "agy-smart-run"):
+        cmd_run(["auto"] + sys.argv[1:])
+        return
+
+    if len(sys.argv) < 2:
+        cmd_monitor([])
+        return
+
+    sub = sys.argv[1].lower()
+    args = sys.argv[2:]
+
+    if sub in ("monitor", "--monitor", "-m", "status"):
+        cmd_monitor(args)
+    elif sub in ("list", "ls"):
+        cmd_list(args)
+    elif sub in ("add", "new", "login"):
+        cmd_add(args)
+    elif sub in ("rename", "mv", "label"):
+        cmd_rename(args)
+    elif sub in ("default", "set-default", "def"):
+        cmd_default(args)
+    elif sub in ("smart", "auto"):
+        cmd_run(["auto"] + args)
+    elif sub in ("run", "exec"):
+        cmd_run(args)
+    elif sub in ("remove", "rm", "delete"):
+        cmd_remove(args)
+    elif sub in ("help", "--help", "-h"):
+        print("agy-accounts: Multi-account manager & quota monitor untuk Antigravity CLI")
+        print("\nPerintah:")
+        print("  agy-accounts monitor [--table|--short|--json]  Cek kuota & refresh time semua akun")
+        print("  agy-accounts run <id|auto> [-w br]             Jalankan agy (opsional: -w <branch> untuk worktree)")
+        print("  agy-accounts list                              Tampilkan daftar akun terdaftar")
+        print("  agy-accounts add <id> [nama]                   Daftarkan & login akun Google baru")
+        print("  agy-accounts rename <id> <nama_baru>           Ubah nama/label akun terdaftar")
+        print("  agy-accounts default <id>                      Tetapkan akun default")
+        print("  agy-accounts remove <id>                       Hapus profil akun")
+        print("\nShortcuts:")
+        print("  agy-monitor [--table|--short|--json]           Shortcut ke monitor")
+        print("  agy-smart [opsi...]                            Langsung jalankan agy dengan akun paling optimal")
+        print("  agy-wt [-a <id>] <branch>                      Buka worktree & jalankan agy (seperti claude -w)")
+    else:
+        # Default pass-through to monitor if flags passed
+        if sub.startswith("-"):
+            cmd_monitor([sub] + args)
+        else:
+            print(f"Perintah '{sub}' tidak dikenal. Jalankan 'agy-accounts help'.")
+
+if __name__ == "__main__":
+    main()

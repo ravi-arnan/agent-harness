@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# agy-wt: Run Antigravity CLI in an isolated Git worktree (like claude --worktree)
+set -e
+
+show_help() {
+  cat << 'EOF'
+agy-wt: Jalankan Antigravity CLI dalam Git Worktree terisolasi
+
+Penggunaan:
+  agy-wt <branch>                     Buat/buka worktree branch dan jalankan agy
+  agy-wt -a <id_akun> <branch>        Jalankan agy dengan akun tertentu (agy-accounts)
+  agy-wt list                         Lihat semua worktree yang sedang aktif
+  agy-wt merge [branch]               Merge perubahan worktree ke main branch
+  agy-wt remove <branch>              Hapus worktree yang sudah selesai
+
+Contoh:
+  agy-wt feat-auth                    # Buat branch feat-auth di worktree dan buka agy
+  agy-wt -a acc2 feat-payment         # Buka branch feat-payment menggunakan akun acc2
+  agy-wt list                         # Cek worktree aktif
+  agy-wt merge feat-auth              # Merge setelah selesai review
+EOF
+}
+
+if [ "$1" = "-h" ] || [ "$1" = "--help" ] || [ "$1" = "help" ]; then
+  show_help
+  exit 0
+fi
+
+if [ "$1" = "list" ] || [ "$1" = "ls" ]; then
+  exec git-wt list "${@:2}"
+fi
+
+if [ "$1" = "merge" ]; then
+  exec git-wt merge "${@:2}"
+fi
+
+if [ "$1" = "remove" ] || [ "$1" = "rm" ]; then
+  exec git-wt remove "${@:2}"
+fi
+
+# Check git repository
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "Error: Perintah harus dijalankan di dalam Git repository."
+  exit 1
+fi
+
+ACCOUNT=""
+BRANCH=""
+EXTRA_ARGS=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -a|--account)
+      ACCOUNT="$2"
+      shift 2
+      ;;
+    *)
+      if [ -z "$BRANCH" ]; then
+        BRANCH="$1"
+      else
+        EXTRA_ARGS+=("$1")
+      fi
+      shift
+      ;;
+  esac
+done
+
+if [ -z "$BRANCH" ]; then
+  TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+  BRANCH="agy/task-$TIMESTAMP"
+  echo "Nama branch tidak diberikan. Membuat branch otomatis: $BRANCH"
+fi
+
+if [ -n "$ACCOUNT" ]; then
+  EXEC_CMD="agy-accounts"
+  EXEC_ARGS=("run" "$ACCOUNT")
+  if [ ${#EXTRA_ARGS[@]} -gt 0 ]; then
+    EXEC_ARGS+=("${EXTRA_ARGS[@]}")
+  fi
+else
+  EXEC_CMD="agy"
+  EXEC_ARGS=("${EXTRA_ARGS[@]}")
+fi
+
+if command -v git-wt >/dev/null 2>&1; then
+  if [ ${#EXEC_ARGS[@]} -gt 0 ]; then
+    exec git-wt switch -c "$BRANCH" -x "$EXEC_CMD" -- "${EXEC_ARGS[@]}"
+  else
+    exec git-wt switch -c "$BRANCH" -x "$EXEC_CMD"
+  fi
+else
+  REPO_ROOT=$(git rev-parse --show-toplevel)
+  WT_DIR="$REPO_ROOT/.worktrees/$BRANCH"
+  mkdir -p "$REPO_ROOT/.worktrees"
+  git worktree add -b "$BRANCH" "$WT_DIR"
+  cd "$WT_DIR"
+  exec "$EXEC_CMD" "${EXEC_ARGS[@]}"
+fi

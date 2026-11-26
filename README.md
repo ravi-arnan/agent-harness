@@ -62,6 +62,10 @@ Symlinked, so the machine always reflects the kit:
 | `~/.gemini/statusline.py` | `harnesses/antigravity/statusline.py` |
 | `~/.local/bin/tasks` | `tasks/cli.mjs` |
 | `~/.local/bin/skills-doctor` | `skills-doctor/cli.mjs` |
+| `~/.local/bin/agy-accounts` | `harnesses/antigravity/bin/agy-accounts` |
+| `~/.local/bin/agy-monitor` | `harnesses/antigravity/bin/agy-accounts` |
+| `~/.local/bin/agy-smart` | `harnesses/antigravity/bin/agy-accounts` |
+| `~/.local/bin/agy-wt` | `harnesses/antigravity/bin/agy-wt` |
 
 Generated, because they differ per machine:
 

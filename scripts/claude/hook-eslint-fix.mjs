@@ -57,7 +57,8 @@ if (process.argv[2]) {
   process.stdin.on('data', (chunk) => (data += chunk));
   process.stdin.on('end', () => {
     try {
-      lint(JSON.parse(data)?.tool_input?.file_path);
+      const input = JSON.parse(data)?.tool_input;
+      lint(input?.file_path ?? input?.path);
     } catch {
       // malformed payload: do not block.
     }

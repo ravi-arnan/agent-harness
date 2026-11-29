@@ -16,7 +16,7 @@ rule. Use them for anything that must happen on every edit.
 |---|---|---|
 | Claude Code | `~/.claude/settings.json` (`hooks`) | `PostToolUse`, `PreToolUse`, `SessionStart`, `Stop` |
 | opencode | `opencode.jsonc` (`hooks` / plugin dir) | JS plugin modules under `~/.config/opencode/plugin` |
-| Hermes | `~/.hermes/hooks/` (shell scripts) | Registered per event, run by the agent loop |
+| Hermes | `~/.hermes/config.yaml` (`hooks:`) & `~/.hermes/hooks/` | `pre_tool_call` / `post_tool_call` shell hooks in `config.yaml`; gateway lifecycle hooks (`HOOK.yaml` + `handler.py`) in `hooks/` |
 
 A rule that says "always run the formatter" without a hook entry is a wish, not a
 rule. If the runtime has no hook for the event, say so instead of pretending.

@@ -1,37 +1,38 @@
 ---
 name: session-resume
-description: Digunakan saat pengguna mengetik /resume atau meminta untuk melanjutkan (resume) sesi percakapan lama dari OpenCode atau Antigravity (AGY) pada direktori aktif saat ini.
+description: Use when the user types /resume or asks to resume an older conversation session from OpenCode or Antigravity (AGY) in the current active directory.
 ---
 
-# Session Resume Workflow (OpenCode & AGY)
+# Session resume workflow (OpenCode and AGY)
 
-Workflow ini memuat dan menampilkan daftar sesi lama yang pernah berjalan di direktori aktif saat ini, baik dari **OpenCode** maupun **Antigravity (AGY)**, dengan label keterangan sumber yang jelas.
+This workflow loads and lists previous sessions that ran in the current active
+directory, from **OpenCode** or **Antigravity (AGY)**, each with a clear source label.
 
 ---
 
-## Langkah-Langkah Eksekusi:
+## Execution steps:
 
-1. **Ambil Direktori Aktif (CWD)**:
-   - Dapatkan path direktori kerja saat ini (misal: `~` atau `~/Projects/nama-proyek`).
+1. **Get the active directory (CWD)**:
+   - Resolve the current working directory path (for example `~` or `~/Projects/project-name`).
 
-2. **Query Sesi OpenCode**:
-   - Jalankan query SQLite ke `~/.local/share/opencode/opencode-stable.db`:
+2. **Query OpenCode sessions**:
+   - Run a SQLite query against `~/.local/share/opencode/opencode-stable.db`:
      ```sql
-     SELECT id, title, directory, datetime(time_created/1000, 'unixepoch', 'localtime') as created 
-     FROM session 
-     WHERE directory = '<CWD>' OR directory = '<CWD>/' 
+     SELECT id, title, directory, datetime(time_created/1000, 'unixepoch', 'localtime') as created
+     FROM session
+     WHERE directory = '<CWD>' OR directory = '<CWD>/'
      ORDER BY time_created DESC LIMIT 15;
      ```
 
-3. **Format & Tampilkan Sesi**:
-   - Beri label sumber secara jelas: `[OpenCode]` untuk sesi dari OpenCode DB, dan `[AGY]` untuk sesi Antigravity.
-   - Tampilkan daftar tabel atau daftar pilihan ke pengguna.
+3. **Format and display the sessions**:
+   - Label the source clearly: `[OpenCode]` for sessions from the OpenCode DB, `[AGY]` for Antigravity sessions.
+   - Present the list as a table or as selectable options.
 
-4. **Gunakan Tool Interactive (`ask_question`)**:
-   - Tampilkan opsi sesi yang ditemukan agar pengguna bisa memilih sesi mana yang ingin dilanjutkan.
+4. **Use the interactive tool (`ask_question`)**:
+   - Show the discovered sessions so the user can pick which one to continue.
 
-5. **Muat Konteks Sesi**:
-   - Setelah pengguna memilih ID sesi:
-     - Jika sesi OpenCode: Ambil riwayat teks dari tabel `part` / `message` di `opencode-stable.db`.
-     - Sajikan ringkasan status terakhir (*Handoff Summary*).
-     - Lanjutkan pengerjaan tugas secara langsung.
+5. **Load the session context**:
+   - Once the user picks a session ID:
+     - For an OpenCode session: read the text history from the `part` and `message` tables in `opencode-stable.db`.
+     - Present a summary of the last known status (handoff summary).
+     - Continue the work directly.

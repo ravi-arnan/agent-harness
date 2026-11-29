@@ -1,26 +1,27 @@
-# Router konteks (lazy-load)
+# Context router (lazy load)
 
-File ini satu-satunya aturan global yang selalu diinject. Sisanya di-Read
-on-demand sesuai kondisi di bawah. Jangan baca semuanya di awal sesi.
+This file is the only global rule that is always injected. Everything else is
+Read on demand under the conditions below. Do not read it all at session start.
 
-Aturan personal + ponytail sudah ada di AGENTS.md (auto-load), tidak diulang di sini.
+Personal rules plus ponytail already live in AGENTS.md (auto-loaded), so they are
+not repeated here.
 
-## Papan tugas (cek di awal sesi)
+## Task board (check at session start)
 
-Kalau CLI `tasks` tersedia, lihat papan sebelum mulai kerja: `tasks board`, lalu
-klaim dengan `tasks start <id>` supaya sesi lain tahu. Tutup dengan
-`tasks done <id>` sesudah verifikasi, bukan sebelum. Alur lengkapnya di skill
-`tasks`. Kalau servernya tidak bisa dihubungi, laporkan apa adanya dan jangan
-mengaku sudah mencatat. Jangan pernah menulis kredensial atau data kantor ke judul
-atau catatan tugas.
+If the `tasks` CLI is available, look at the board before starting work:
+`tasks board`, then claim with `tasks start <id>` so other sessions know. Close
+with `tasks done <id>` after verification, not before. The full flow is in the
+`tasks` skill. If the server cannot be reached, report that plainly and do not
+claim you recorded anything. Never write credentials or office data into a task
+title or note.
 
-## Aturan teknik per stack
+## Per-stack technical rules
 
-Semua aturan tinggal di `~/.claude/rules/ecc/<stack>/`. Sebelum menulis kode,
-Read file yang cocok dengan stack tugas. Tiap file punya frontmatter `paths:`
-(glob) untuk memastikan pilihanmu benar.
+All rules live in `~/.claude/rules/ecc/<stack>/`. Before writing code, Read the
+file that matches the task's stack. Every file has `paths:` frontmatter (globs) so
+you can confirm the choice is right.
 
-Stack yang sering dipakai Ravi:
+Stacks Ravi uses most:
 
 | Stack | Folder |
 |---|---|
@@ -31,28 +32,29 @@ Stack yang sering dipakai Ravi:
 | Go | `~/.claude/rules/ecc/golang/` |
 | Rust | `~/.claude/rules/ecc/rust/` |
 
-Stack lain: `ls ~/.claude/rules/ecc/` (angular, vue, kotlin, java, swift, php,
-ruby, cpp, csharp, nuxt, web, ditambah `common/` sebagai baseline).
+Other stacks: `ls ~/.claude/rules/ecc/` (angular, vue, kotlin, java, swift, php,
+ruby, cpp, csharp, nuxt, web, plus `common/` as the baseline).
 
-## Checklist (load-on-demand)
+## Checklist (load on demand)
 
-- Sebelum tulis/ubah kode: `common/coding-style.md` + file stack di atas.
-- Tugas testing/TDD: `common/testing.md`.
-- Sentuh auth, input user, query DB, filesystem, API eksternal, uang: `common/security.md`.
-- Sebelum commit/PR: `common/git-workflow.md` + `common/code-review.md`.
-- Fitur baru atau refactor besar: `common/development-workflow.md`.
-- Kalau skill `orch-*` dipakai, ikuti alurnya dulu, checklist di atas jadi pelengkap.
+- Before writing or changing code: `common/coding-style.md` plus the stack file above.
+- Testing or TDD task: `common/testing.md`.
+- Touching auth, user input, DB queries, filesystem, external APIs, money: `common/security.md`.
+- Before commit or PR: `common/git-workflow.md` plus `common/code-review.md`.
+- New feature or large refactor: `common/development-workflow.md`.
+- If an `orch-*` skill is in play, follow its flow first; the checklist above is supplementary.
 
-## Memori (on-demand, bukan inject)
+## Memory (on demand, not injected)
 
-- `~/.claude/projects/-home-ravi-Projects/memory/MEMORY.md` = indeks preferensi
-  dan status proyek (tumbuh terus, jangan diinject utuh). Read/grep di awal
-  sesi kalau tugas butuh konteks user atau proyek. Cek file existing dulu
-  sebelum tulis memori baru, jangan duplikat. Jangan tulis rahasia, token, PII.
-- Second brain `~/Projects/secondbrain/INDEX.md`: baca on-demand kalau
-  file-nya ada. Kalau tidak ada (belum di-restore di mesin ini), lewati.
+- `~/.claude/projects/-home-ravi-Projects/memory/MEMORY.md` is the index of
+  preferences and project status (it keeps growing, never inject it whole).
+  Read or grep it at session start when the task needs user or project context.
+  Check the existing file before writing a new memory, do not duplicate. Never
+  write secrets, tokens, or PII.
+- Second brain `~/Projects/secondbrain/INDEX.md`: read on demand if the file
+  exists. If it is absent (not restored on this machine), skip it.
 
-## Aturan per-repo
+## Per-repo rules
 
-`CLAUDE.md` dan `.claude/rules/*.md` di folder kerja tetap berlaku kalau ada
-(sudah diinject otomatis, tidak perlu dibuka manual).
+`CLAUDE.md` and `.claude/rules/*.md` in the working folder still apply when
+present (they are injected automatically, no need to open them manually).

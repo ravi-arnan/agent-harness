@@ -40,3 +40,14 @@ class Point(NamedTuple):
 ## Reference
 
 See skill: `python-patterns` for comprehensive Python idioms and patterns.
+
+## Naming
+
+Follow PEP 8:
+
+- `snake_case` for modules, functions, methods, and variables
+- `PascalCase` for classes and type aliases
+- `UPPER_SNAKE_CASE` for module-level constants
+- `_leading_underscore` for internal helpers, `__double` only for name mangling
+- No `get_` prefix when the name already says it (`user.email`, not `get_user_email()` for a plain attribute)
+- Public functions carry full type annotations

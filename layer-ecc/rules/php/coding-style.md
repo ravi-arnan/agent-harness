@@ -38,3 +38,12 @@ paths:
 ## Reference
 
 See skill: `backend-patterns` for broader service/repository layering guidance.
+
+## Naming
+
+- `camelCase` for methods, properties, and variables
+- `PascalCase` for classes, interfaces, traits, and enums
+- `UPPER_SNAKE_CASE` for constants
+- Namespaces mirror the directory tree (PSR-4)
+- No `I` prefix on interfaces, name the capability (`Repository`, not `IRepository`)
+- File name matches the class name exactly

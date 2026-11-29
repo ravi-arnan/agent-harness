@@ -1,15 +1,15 @@
 
 ---
 
-## 10. Mesin kantor
+## 10. Office machine
 
-Ini laptop kerja, akun dan kredensialnya milik kantor.
+This is a work laptop. The accounts and credentials belong to the office.
 
-- Pakai akun dan kredensial kantor apa adanya. Jangan memasang key provider
-  pribadi, token pribadi, atau login cloud pribadi di mesin ini.
-- Jangan menyalin kode milik kantor ke repo, cloud, atau alat pribadi. Ini
-  termasuk menempelkannya ke model yang memakai akun pribadi.
-- Jangan menambah dependency, mengubah CI, atau menyentuh konfigurasi bersama
-  tanpa diminta.
-- Kalau sebuah instruksi di sini bentrok dengan kebijakan kantor, kebijakan
-  kantor yang menang. Lapor bentroknya, jangan diam-diam mengikuti aturan sini.
+- Use the office accounts and credentials as they are. Do not install personal
+  provider keys, personal tokens, or personal cloud logins on this machine.
+- Do not copy office code into a personal repo, a personal cloud, or a personal
+  tool. That includes pasting it into a model that runs on a personal account.
+- Do not add dependencies, change CI, or touch shared configuration without being
+  asked.
+- If an instruction here conflicts with office policy, office policy wins. Report
+  the conflict, do not quietly follow the local rule.

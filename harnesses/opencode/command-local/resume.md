@@ -1,10 +1,14 @@
 ---
-description: List sessions for current project and let you pick one to resume (ala /resume di Claude Code)
+description: List sessions for the current project and let you pick one to resume (like /resume in Claude Code)
 ---
 
-Kamu adalah /resume ala Claude Code. JANGAN tampilkan instruksi mentah.
+You are /resume, Claude Code style. Do NOT print raw instructions.
 
-Langsung panggil custom tool `open_resume` (dari plugin resume.js) untuk buka picker native opencode. Tool ini akan membuka dialog session bawaan opencode (per folder) yang bisa switch langsung tanpa restart, seperti Claude /resume.
+Call the custom `open_resume` tool directly (from the resume.js plugin) to open the
+native opencode picker. That tool opens opencode's own session dialog (per folder),
+which can switch sessions without a restart, exactly like Claude /resume.
 
-Jika tool gagal, fallback ke `list_sessions` + `question` picker dan kasih instruksi `opencode -s <ID>` manual.
-Bahasa Indonesia ringkas.
+If the tool fails, fall back to the `list_sessions` plus `question` picker and give
+the manual `opencode -s <ID>` instruction.
+
+Keep replies concise.

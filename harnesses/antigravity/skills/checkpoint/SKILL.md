@@ -1,48 +1,48 @@
 ---
 name: checkpoint
-description: Digunakan saat pengguna mengetik /checkpoint atau meminta untuk menyimpan status progres kerja (handoff) ke file HANDOFF.md di root project saat ini.
+description: Use when the user types /checkpoint or asks to save current work status as a handoff into HANDOFF.md at the current project root.
 ---
 
-# Checkpoint & Auto-Handoff Workflow
+# Checkpoint and auto-handoff workflow
 
-Workflow ini membuat atau memperbarui file `HANDOFF.md` di root proyek saat ini agar status pekerjaan tercatat secara deterministik dan siap dilanjutkan kapan saja.
+This workflow creates or updates `HANDOFF.md` at the current project root so work
+status is recorded deterministically and can be resumed at any time.
 
 ---
 
-## Langkah-Langkah Eksekusi:
+## Execution steps:
 
-1. **Cek Status Git & Perubahan**:
-   - Jalankan `git status -s` dan `git diff --stat` untuk mengidentifikasi file yang baru dibuat atau diubah.
+1. **Check git status and changes**:
+   - Run `git status -s` and `git diff --stat` to identify files that were created or modified.
 
-2. **Buat / Update `HANDOFF.md`**:
-   - Tuliskan file `HANDOFF.md` di root proyek dengan struktur seimbang berikut:
+2. **Create or update `HANDOFF.md`**:
+   - Write `HANDOFF.md` at the project root with this balanced structure:
 
 ```markdown
 # Project Handoff Status
 
-- **Tanggal & Waktu**: YYYY-MM-DD HH:MM
-- **Branch**: <nama branch>
+- **Date and time**: YYYY-MM-DD HH:MM
+- **Branch**: <branch name>
 
-## Status Terakhir
-- <Ringkasan perubahan yang baru saja diselesaikan>
+## Last Status
+- <summary of what was just completed>
 
-## Berkas Yang Diubah
+## Files Changed
 - `<file1>`
 - `<file2>`
 
-## Next Action (Langkah Selanjutnya)
-- <1 kalimat langkah konkret yang perlu dikerjakan berikutnya>
+## Next Action
+- <one concrete sentence on what to do next>
 ```
 
-3. **Catat ke Papan Tugas** (kalau CLI `tasks` tersedia):
-   - Kalau pekerjaan ini terkait satu tugas, tambahkan catatan supaya handoff
-     punya jejak ke tugasnya:
-     `tasks note <id> "checkpoint: <ringkasan>"`
-   - Kalau ada tugas yang kamu klaim tapi belum selesai, jangan ditutup. Pakai
-     `tasks release <id> -m "checkpoint, lanjut nanti"` supaya sesi lain tahu itu
-     bebas, atau biarkan lease-nya jalan kalau kamu memang lanjut.
-   - Kalau `tasks` tidak ada atau servernya tidak bisa dihubungi, lanjut saja dan
-     sebutkan di laporan. Jangan mengaku sudah mencatat.
+3. **Record it on the task board** (when the `tasks` CLI is available):
+   - If this work belongs to a task, add a note so the handoff traces back to it:
+     `tasks note <id> "checkpoint: <summary>"`
+   - If you claimed a task and have not finished it, do not close it. Use
+     `tasks release <id> -m "checkpoint, continuing later"` so other sessions know
+     it is free, or leave the lease running if you are continuing.
+   - If `tasks` is missing or the server cannot be reached, continue anyway and say
+     so in the report. Do not claim it was recorded.
 
-4. **Lapor Ke Pengguna**:
-   - Tampilkan ringkasan 2 baris bahwa `HANDOFF.md` telah diperbarui.
+4. **Report to the user**:
+   - Show a two-line summary that `HANDOFF.md` was updated.

@@ -58,11 +58,21 @@ ALWAYS validate at system boundaries:
 
 ## Naming Conventions
 
-- Variables and functions: `camelCase` with descriptive names
-- Booleans: prefer `is`, `has`, `should`, or `can` prefixes
-- Interfaces, types, and components: `PascalCase`
-- Constants: `UPPER_SNAKE_CASE`
-- Custom hooks: `camelCase` with a `use` prefix
+Identifier case is decided by the language, not by this file. Each stack file at
+`rules/<stack>/coding-style.md` states the convention for its language:
+`snake_case` in Python and Rust, `camelCase` in TypeScript and Dart, `PascalCase`
+for types in nearly all of them. Read the stack file before naming anything.
+
+Rules that hold in every language:
+
+- A name states what the value is or does. No `data`, `temp`, `obj`, `x2`.
+- Booleans read as a question: `is`, `has`, `should`, `can` prefix.
+- One convention per file. Never mix `snake_case` and `camelCase` in one module.
+- Match the surrounding code over any style guide. A consistent file beats a
+  technically correct one.
+- Abbreviate only when the abbreviation is the domain's own word (`id`, `url`,
+  `http`). Otherwise spell it out.
+- Do not encode the type in the name (`strName`, `arrItems`).
 
 ## Code Smells to Avoid
 

@@ -1,67 +1,72 @@
 ---
 name: tugas-akhir-writing
-description: Panduan dan standar penulisan naskah akademik Skripsi / Tugas Akhir (TA) berbahasa Indonesia sesuai kaidah perguruan tinggi. Mengatur struktur Bab I-V, ragam bahasa ilmiah baku, sitasi (IEEE/APA), serta alur kompilasi ke PDF (Typst) dan Word (Pandoc).
+description: Guide and standards for writing an Indonesian academic thesis (Skripsi / Tugas Akhir) that follows university conventions. Covers the Bab I-V structure, formal academic register, citations (IEEE/APA), and the compile path to PDF (Typst) and Word (Pandoc).
 ---
 
-# Tugas Akhir & Academic Writing Guide
+# Tugas Akhir and academic writing guide
 
-Gunakan panduan ini saat pengguna meminta bantuan menyusun, meninjau, atau merevisi naskah akademik, proposal penelitian, skripsi, atau Tugas Akhir (TA).
+Use this guide when the user asks for help drafting, reviewing, or revising an
+academic manuscript, a research proposal, a skripsi, or a Tugas Akhir (TA).
 
----
-
-## 1. Kaidah Bahasa Ilmiah Baku (PUEBI / EYD)
-
-1. **Gaya Kalimat Pasif Akademik**:
-   - Hindari kata ganti orang pertama seperti "saya", "kami", "penulis", atau "kita" di dalam badan kalimat naratif.
-   - Contoh salah: *"Kami merancang arsitektur ini untuk mengatasi latensi..."*
-   - Contoh benar: *"Arsitektur ini dirancang untuk mereduksi latensi..."*
-2. **Lugas, Objektif, dan Bebas AI Fluff**:
-   - Dilarang memakai kata hiperbolik: *"sangat revolusioner"*, *"luar biasa"*, *"tidak diragukan lagi"*.
-   - Setiap klaim harus disertai argumen logis, data empiris, atau rujukan pustaka.
-3. **Penulisan Istilah Asing**:
-   - Gunakan format *italic* (miring) untuk istilah asing yang belum diserap ke Bahasa Indonesia baku (contoh: *throughput*, *zero-copy*, *caching*, *overhead*).
+The manuscript itself is written in Indonesian. This guide is in English so it can
+be maintained alongside the rest of the harness; the section names, terminology,
+and example sentences below stay in Indonesian because that is the subject matter.
 
 ---
 
-## 2. Struktur Standar 5 Bab Tugas Akhir
+## 1. Formal academic register (PUEBI / EYD)
+
+1. **Academic passive voice**:
+   - Avoid first-person pronouns such as "saya", "kami", "penulis", or "kita" in the narrative body.
+   - Wrong: *"Kami merancang arsitektur ini untuk mengatasi latensi..."*
+   - Right: *"Arsitektur ini dirancang untuk mereduksi latensi..."*
+2. **Direct, objective, free of AI filler**:
+   - No hyperbolic wording: *"sangat revolusioner"*, *"luar biasa"*, *"tidak diragukan lagi"*.
+   - Every claim carries a logical argument, empirical data, or a literature reference.
+3. **Foreign terms**:
+   - Italicize foreign terms not yet absorbed into formal Indonesian (for example *throughput*, *zero-copy*, *caching*, *overhead*).
+
+---
+
+## 2. Standard five-chapter structure
 
 ### BAB I: Pendahuluan
-- **1.1 Latar Belakang**: Terapkan metode piramida terbalik (kondisi ideal -> permasalahan nyata di lapangan -> *gap* penelitian -> solusi/pendekatan yang diusulkan).
-- **1.2 Rumusan Masalah**: 2-3 pertanyaan penelitian terukur diawali kata *"Bagaimana cara..."*.
-- **1.3 Batasan Masalah**: Menetapkan ruang lingkup agar riset tidak melebar (spesifikasi perangkat, batasan dataset, ruang lingkup implementasi).
-- **1.4 Tujuan Penelitian**: Menjawab rumusan masalah secara langsung.
-- **1.5 Manfaat Penelitian**: Manfaat teoritis dan praktis bagi akademisi/industri.
+- **1.1 Latar Belakang**: use the inverted pyramid (ideal condition, then the real problem in the field, then the research gap, then the proposed approach).
+- **1.2 Rumusan Masalah**: 2-3 measurable research questions, each starting with *"Bagaimana cara..."*.
+- **1.3 Batasan Masalah**: set the scope so the research does not sprawl (device specs, dataset limits, implementation scope).
+- **1.4 Tujuan Penelitian**: answer the research questions directly.
+- **1.5 Manfaat Penelitian**: theoretical and practical benefit for academia and industry.
 
-### BAB II: Tinjauan Pustaka & Dasar Teori
-- **2.1 Studi Terdahulu (State of the Art)**: Komparasi 3-5 paper/penelitian terkait sebelumnya beserta kekurangan yang diselesaikan di TA ini. Sajikan dalam tabel komparasi.
-- **2.2 Landasan Teori**: Teori fundamental yang langsung mendasari sistem/algoritma yang dibangun. Hindari teori dasar yang terlalu umum (misal definisi umum komputer/internet tidak perlu diulang).
+### BAB II: Tinjauan Pustaka dan Dasar Teori
+- **2.1 Studi Terdahulu (State of the Art)**: compare 3-5 prior papers and the gaps this thesis closes. Present it as a comparison table.
+- **2.2 Landasan Teori**: only the theory that directly underpins the system or algorithm being built. Skip generic background (no need to redefine what a computer or the internet is).
 
-### BAB III: Metodologi Penelitian & Perancangan Sistem
-- **3.1 Alur Penelitian**: Diagram alir (*flowchart*) tahapan penelitian dari identifikasi masalah sampai evaluasi.
-- **3.2 Analisis Kebutuhan**: Kebutuhan fungsional dan non-fungsional sistem.
-- **3.3 Perancangan Arsitektur**: Diagram blok sistem, flowchart algoritma, atau sequence diagram (gunakan Mermaid.js).
-- **3.4 Rencana Pengujian**: Parameter metrik uji (akurasi, latency, throughput, utilisasi resource).
+### BAB III: Metodologi Penelitian dan Perancangan Sistem
+- **3.1 Alur Penelitian**: flowchart of the research stages, from problem identification to evaluation.
+- **3.2 Analisis Kebutuhan**: functional and non-functional requirements.
+- **3.3 Perancangan Arsitektur**: block diagram, algorithm flowchart, or sequence diagram (use Mermaid.js).
+- **3.4 Rencana Pengujian**: the metrics to be measured (accuracy, latency, throughput, resource utilization).
 
 ### BAB IV: Implementasi dan Pengujian
-- **4.1 Lingkungan Implementasi**: Spesifikasi hardware, OS, bahasa, dan dependency.
-- **4.2 Hasil Implementasi**: Tangkapan layar antarmuka, potongan logika inti algoritma, atau konfigurasi sistem.
-- **4.3 Skenario Pengujian & Hasil**: Sajikan data dalam tabel dan grafik hasil pengukuran kuantitatif.
-- **4.4 Pembahasan (Discussion)**: Jangan hanya menampilkan angka. Jelaskan *mengapa* angka tersebut terjadi, perbandingan dengan hipotesis awal, serta kaitannya dengan studi terdahulu di Bab II.
+- **4.1 Lingkungan Implementasi**: hardware, OS, language, and dependency versions.
+- **4.2 Hasil Implementasi**: interface screenshots, core algorithm snippets, or system configuration.
+- **4.3 Skenario Pengujian dan Hasil**: data in tables plus charts of the quantitative measurements.
+- **4.4 Pembahasan (Discussion)**: do not just show numbers. Explain *why* they came out that way, compare against the initial hypothesis, and relate back to the prior work in Bab II.
 
 ### BAB V: Kesimpulan dan Saran
-- **5.1 Kesimpulan**: Menjawab poin-poin tujuan penelitian di Bab I secara lugas berdasarkan data Bab IV.
-- **5.2 Saran**: Rekomendasi perbaikan konkret untuk penelitian lanjutan berikutnya (bukan sekadar saran normatif).
+- **5.1 Kesimpulan**: answer each objective from Bab I directly, grounded in the Bab IV data.
+- **5.2 Saran**: concrete improvements for follow-up research, not generic advice.
 
 ---
 
-## 3. Kompilasi Naskah ke PDF & Word
+## 3. Compiling to PDF and Word
 
-### Opsi A: Menggunakan Typst (Kompilasi PDF Instan & Standar Kampus)
-Typst terpasang di `typst`. Format margin standar skripsi Indonesia adalah **4-4-3-3 cm**:
-- Kiri: 4 cm, Atas: 4 cm, Kanan: 3 cm, Bawah: 3 cm.
-- Font: Times New Roman, 12pt, spasi 1.5.
+### Option A: Typst (instant PDF, campus standard)
+Typst is installed as `typst`. The standard Indonesian thesis margin is **4-4-3-3 cm**:
+- Left: 4 cm, Top: 4 cm, Right: 3 cm, Bottom: 3 cm.
+- Font: Times New Roman, 12pt, 1.5 line spacing.
 
-Contoh dokumen Typst (`skripsi.typ`):
+Example Typst document (`skripsi.typ`):
 ```typst
 #set page(
   paper: "a4",
@@ -77,17 +82,17 @@ Contoh dokumen Typst (`skripsi.typ`):
 Penelitian ini dilatarbelakangi oleh tingginya kebutuhan pemrosesan data real-time...
 ```
 
-Perintah kompilasi:
+Compile:
 ```bash
 typst compile skripsi.typ skripsi.pdf
-# Atau watch mode saat mengedit:
+# or watch mode while editing:
 typst watch skripsi.typ
 ```
 
-### Opsi B: Menggunakan Pandoc (Ekspor ke Word .docx untuk Dosen Pembimbing)
-Dosen pembimbing umumnya meminta berkas `.docx` untuk memberi catatan (*Track Changes*).
+### Option B: Pandoc (export .docx for the supervisor)
+Supervisors usually ask for a `.docx` so they can leave Track Changes comments.
 
-Kompilasi berkas Markdown menjadi Word:
+Compile Markdown to Word:
 ```bash
 pandoc bab1.md -o bab1.docx
 ```

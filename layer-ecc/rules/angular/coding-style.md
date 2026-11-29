@@ -180,3 +180,12 @@ Use component-level styles with `ViewEncapsulation.Emulated` (default). Avoid `V
 - Default to `ChangeDetectionStrategy.OnPush` on all new components
 - Signals and `async` pipe handle detection automatically — avoid `markForCheck()` and `detectChanges()`
 - Never mutate `@Input()` objects in place when using OnPush
+
+## Naming
+
+- `camelCase` for variables, functions, and methods
+- `PascalCase` for classes, components, services, pipes, and directives (`UserListComponent`)
+- `kebab-case` for file names, matching the symbol (`user-list.component.ts`)
+- `UPPER_SNAKE_CASE` for module-level constants
+- Selectors in `kebab-case` with the project prefix (`app-user-list`)
+- Observables carry a `$` suffix (`users$`), plain values do not

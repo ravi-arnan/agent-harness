@@ -1,21 +1,25 @@
 ---
-description: Buat git worktree isolasi ala claude --worktree untuk kerja paralel tanpa tabrakan file
+description: Create an isolated git worktree, Claude --worktree style, for parallel work without file collisions
 ---
 
-Buat git worktree baru ala `claude --worktree` supaya bisa jalanin dua opencode paralel di branch berbeda tanpa collision (lihat `reference_shared_worktree_collision.md`).
+Create a new git worktree, `claude --worktree` style, so two opencode instances can
+run in parallel on different branches without colliding (see
+`reference_shared_worktree_collision.md`).
 
-Input: $ARGUMENTS adalah nama branch/worktree, contoh `/worktree feat/job-filter` atau `/worktree fix/bug-123`. Jika kosong, tanya via `question` tool: header="worktree", question="Nama branch/worktree? (contoh feat/nama-fitur)".
+Input: $ARGUMENTS is the branch or worktree name, for example
+`/worktree feat/job-filter` or `/worktree fix/bug-123`. If it is empty, ask with the
+`question` tool: header="worktree", question="Branch or worktree name? (for example feat/feature-name)".
 
-Langkah:
-1. Cek `git status 2>&1 | head -n 20` dan `git worktree list 2>&1 | head -n 20` untuk tau repo root dan worktree existing. Jika bukan git repo, stop dan bilang bukan git.
-2. Tentukan path worktree: `../<repo>-<branch-sanitize>` di sebelah repo (contoh repo `job` + branch `feat/filter` → `../job-feat-filter`). Sanitize `/` jadi `-`. Jika path sudah ada, bilang sudah ada dan kasih `opencode <path>`.
-3. Jalankan `git worktree add <path> -b <branch>` (jika branch sudah ada pakai `git worktree add <path> <branch>` tanpa -b). Pakai `nice -n 19` biar hemat CPU. Tampilkan output.
-4. Setelah sukses, kasih instruksi paralel:
+Steps:
+1. Run `git status 2>&1 | head -n 20` and `git worktree list 2>&1 | head -n 20` to find the repo root and existing worktrees. If this is not a git repo, stop and say so.
+2. Decide the worktree path: `../<repo>-<branch-sanitized>` next to the repo (repo `job` plus branch `feat/filter` becomes `../job-feat-filter`). Sanitize `/` to `-`. If the path already exists, say so and give `opencode <path>`.
+3. Run `git worktree add <path> -b <branch>` (if the branch already exists, use `git worktree add <path> <branch>` without `-b`). Prefix with `nice -n 19` to spare the CPU. Show the output.
+4. On success, give the parallel instructions:
    ```
-   Worktree siap: <path> (branch <branch>)
-   Jalankan paralel:
+   Worktree ready: <path> (branch <branch>)
+   Run in parallel:
    - Terminal 1: opencode <path>
-   - Terminal 2: opencode .  (repo asli)
-   Hapus nanti: git worktree remove <path> && git branch -d <branch>
+   - Terminal 2: opencode .  (original repo)
+   Remove later: git worktree remove <path> && git branch -d <branch>
    ```
-   Jangan auto-jalankan opencode, cuma bikin worktree. Bahasa Indonesia campur istilah teknis Inggris, ringkas.
+   Do not launch opencode yourself, only create the worktree. Keep replies concise.

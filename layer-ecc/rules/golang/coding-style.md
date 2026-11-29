@@ -30,3 +30,12 @@ if err != nil {
 ## Reference
 
 See skill: `golang-patterns` for comprehensive Go idioms and patterns.
+
+## Naming
+
+- `MixedCaps`, never underscores (`userID`, not `user_id`)
+- Exported identifiers `PascalCase`, unexported `camelCase`
+- Acronyms keep one case throughout: `URL`, `ID`, `HTTP`, `API` (`httpClient`, `parseURL`)
+- Receivers are one or two letters matching the type (`func (s *Server)`)
+- Single-method interfaces take the `-er` suffix (`Reader`, `Closer`)
+- Package names are short, lowercase, no underscores

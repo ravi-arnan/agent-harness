@@ -45,3 +45,11 @@ Three distinct files, do not conflate.
 - ECC skills: `nuxt4-patterns`, `vite-patterns`, `frontend-patterns`.
 - [Nuxt directory structure](https://nuxt.com/docs/guide/directory-structure/app)
 - [Nuxt configuration](https://nuxt.com/docs/api/nuxt-config)
+
+## Naming
+
+- `camelCase` for refs, computed values, functions, and store members
+- `PascalCase` for component symbols, `kebab-case` for their file names (`user-card.vue`)
+- `useX` for composables (`useAuth`, `useCart`), file name matches (`use-auth.ts`)
+- `UPPER_SNAKE_CASE` for constants
+- Server routes follow the directory convention, name files by resource (`users/[id].get.ts`)

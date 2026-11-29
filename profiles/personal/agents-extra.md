@@ -1,11 +1,10 @@
 
-## Laptop ini gampang panas
+## This laptop overheats easily
 
-CPU sering nyentuh 90% dan sesi bisa mati. Untuk perintah berat (ffmpeg,
-build, training, ingest embedding):
+The CPU often hits 90% and the session can die. For heavy commands (ffmpeg,
+builds, training, embedding ingest):
 
-- Bungkus dengan `nice -n 19`.
-- Batasi thread secara eksplisit (`-threads 1`, `OMP_NUM_THREADS=1`).
-- Jalankan encode panjang di background, jangan ditunggu di foreground.
-- Untuk Next.js 16 dev, pakai `next dev --webpack`. Turbopack bikin laptop ini
-  crash.
+- Wrap them with `nice -n 19`.
+- Limit threads explicitly (`-threads 1`, `OMP_NUM_THREADS=1`).
+- Run long encodes in the background, do not wait on them in the foreground.
+- For Next.js 16 dev, use `next dev --webpack`. Turbopack crashes this laptop.

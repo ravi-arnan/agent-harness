@@ -44,3 +44,12 @@ perlcritic --severity 3 --theme 'core || pbp || security' lib/
 ## Reference
 
 See skill: `perl-patterns` for comprehensive modern Perl idioms and best practices.
+
+## Naming
+
+- `snake_case` for subs and lexical variables
+- `PascalCase` for packages and modules
+- `UPPER_SNAKE_CASE` for constants
+- Sigil matches the type: `$scalar`, `@array`, `%hash`
+- Never `$a` or `$b` outside a `sort` block
+- Predicate subs answer a question (`is_valid`, `has_items`)

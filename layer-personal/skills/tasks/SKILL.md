@@ -1,73 +1,72 @@
 ---
 name: tasks
-description: Papan tugas bersama dengan klaim dan lease. Pakai saat mulai sesi kerja (cek apa yang sedang dikerjakan sesi lain), saat mau mengerjakan satu tugas, saat menemukan pekerjaan baru, saat terhalang, dan saat menyelesaikan pekerjaan. Juga saat beberapa sesi agent jalan bersamaan dan harus tidak saling menabrak.
+description: Shared task board with claims and leases. Use at session start (check what other sessions are working on), when picking up a task, when finding new work, when blocked, and when finishing work. Also use when several agent sessions run at once and must not collide.
 ---
 
-# Papan tugas (tasks)
+# Task board (tasks)
 
-Papan tugas ini hidup di server, bukan di file lokal. Gunanya supaya beberapa sesi
-agent dan browser bisa bekerja dari satu daftar yang sama tanpa mengerjakan hal yang
-sama dua kali.
+This board lives on a server, not in a local file. Its purpose is to let several
+agent sessions and a browser work from one list without doing the same thing twice.
 
-Perintahnya `tasks` kalau sudah ada di PATH. Kalau tidak:
+The command is `tasks` when it is on PATH. Otherwise:
 `node ~/agent-harness/tasks/cli.mjs`.
 
-## Yang wajib dilakukan setiap sesi
+## What every session must do
 
-1. **Di awal sesi**, lihat papan sebelum mulai apa pun:
-   `tasks board` atau `tasks next` kalau mau langsung disodori yang paling layak.
-   Papan menunjukkan tugas siapa yang sedang dipegang sesi lain.
-2. **Sebelum mulai mengerjakan** satu tugas, klaim dulu:
-   `tasks start <id>`, atau `tasks start` untuk mengambil yang direkomendasikan
-   `next`. Tanpa klaim, sesi lain tidak tahu kamu sedang di situ.
-3. **Saat selesai dan sudah diverifikasi**, tutup:
-   `tasks done <id> -m "apa yang membuktikannya jalan"`.
-   Jangan tutup sebelum verifikasi. Menutup tugas itu klaim, bukan bukti.
+1. **At session start**, look at the board before starting anything:
+   `tasks board`, or `tasks next` to be handed the most worthwhile item.
+   The board shows which tasks other sessions currently hold.
+2. **Before starting work** on a task, claim it first:
+   `tasks start <id>`, or `tasks start` to take the one `next` recommends.
+   Without a claim, other sessions do not know you are on it.
+3. **When done and verified**, close it:
+   `tasks done <id> -m "what proves it works"`.
+   Do not close before verification. Closing is a claim, not evidence.
 
-## Kalau klaim ditolak
+## When a claim is refused
 
-`tasks start` yang ditolak artinya tugas itu sedang dipegang sesi lain, dan
-pesannya menyebutkan siapa dan sudah berapa lama. Itu bukan error, itu jawaban.
-Pilih tugas lain. **Jangan** pakai `--force` kecuali lease-nya sudah kedaluwarsa
-(muncul penanda `lease EXPIRED` di papan) atau kamu tahu sesi itu sudah mati.
+A refused `tasks start` means another session holds the task, and the message says
+who and for how long. That is not an error, it is an answer. Pick another task.
+Do **not** use `--force` unless the lease has expired (the board shows
+`lease EXPIRED`) or you know that session is dead.
 
-## Selama bekerja
+## While working
 
-- Run panjang: `tasks heartbeat <id>` supaya lease tidak kedaluwarsa di tengah jalan.
-- Jalan buntu: `tasks note <id> "coba A, gagal karena B"`. Ini yang menyelamatkan
-  sesi berikutnya dari mengulang kesalahan yang sama. Sama seperti bagian
-  "What Did NOT Work" di HANDOFF.
-- Terhalang sesuatu di luar kendali: `tasks block <id> -m "menunggu X"`.
-  Tugas blocked tetap milikmu, jadi tidak diambil sesi lain.
-- Berhenti di tengah: `tasks release <id> -m "kenapa"` supaya kembali ke antrean.
+- Long run: `tasks heartbeat <id>` so the lease does not expire mid-flight.
+- Dead end: `tasks note <id> "tried A, failed because B"`. This is what saves the
+  next session from repeating the same mistake. Same idea as the "What Did NOT
+  Work" section of HANDOFF.
+- Blocked on something outside your control: `tasks block <id> -m "waiting on X"`.
+  A blocked task stays yours, so no other session takes it.
+- Stopping mid-way: `tasks release <id> -m "why"` so it goes back to the queue.
 
-## Menemukan pekerjaan baru
+## Finding new work
 
-Boleh `tasks add`, tapi:
+`tasks add` is allowed, but:
 
-- Selalu isi `--project` supaya papannya bisa disaring.
-- `--priority high` hanya untuk yang benar-benar mendesak. Kalau semuanya high,
-  prioritasnya tidak berarti apa-apa.
-- Untuk pekerjaan yang **kamu** temukan sendiri dan bukan permintaan Ravi, ajukan
-  dulu ke dia sebelum menaruhnya di papan, kecuali dia memang minta kamu mencatat
-  semuanya. Papan yang penuh usulan agent lama-lama tidak dipercaya.
+- Always pass `--project` so the board can be filtered.
+- `--priority high` only for genuinely urgent items. If everything is high,
+  priority means nothing.
+- For work **you** found rather than Ravi asking for it, propose it to him before
+  putting it on the board, unless he asked you to record everything. A board full
+  of agent suggestions stops being trusted.
 
-## Yang tidak boleh masuk papan
+## What must never go on the board
 
-Jangan pernah menulis kredensial, token, isi `.env`, data pribadi, atau potongan
-kode milik kantor ke judul maupun catatan tugas. Papan ini tinggal di server yang
-bisa dibuka dari laptop kantor, dan isinya bisa dibaca sesi mana pun. Kalau butuh
-merujuk sesuatu yang sensitif, tulis lokasinya, bukan isinya.
+Never write credentials, tokens, `.env` contents, personal data, or office code
+fragments into a task title or note. This board lives on a server that can be
+opened from the office laptop, and any session can read it. If you need to refer
+to something sensitive, write its location, not its content.
 
-## Kalau server tidak bisa dihubungi
+## When the server cannot be reached
 
-CLI akan bilang tidak bisa mencapai server dan keluar dengan kode 2. **Jangan**
-berpura-pura tugasnya sudah tercatat atau sudah ditutup. Laporkan apa adanya ke
-Ravi, dan lanjutkan pekerjaannya tanpa koordinasi kalau memang harus. Jangan
-mencatatnya "nanti" ke file lain supaya terlihat rapi.
+The CLI will say it cannot reach the server and exit with code 2. Do **not**
+pretend the task was recorded or closed. Report it plainly to Ravi, and continue
+the work without coordination if you must. Do not write it "for later" into some
+other file to look tidy.
 
-## Yang dilakukan manusia
+## What the human does
 
-Papan yang sama bisa dibuka di browser: kolom todo, doing, blocked, done, bisa
-drag and drop, dan ikut berubah otomatis saat sesi lain mengubah apa pun. Ravi
-memakainya untuk melihat apa yang sedang dikerjakan tanpa harus bertanya.
+The same board opens in a browser: todo, doing, blocked, done columns, drag and
+drop, updating live when another session changes anything. Ravi uses it to see
+what is in progress without having to ask.

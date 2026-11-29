@@ -67,6 +67,11 @@
       "type": "http",
       "url": "http://localhost:18801/mcp",
       "description": "Dispatch parallel agents in isolated worktrees (local daemon)"
+    },
+    "blender": {
+      "command": "uvx",
+      "args": ["mcp-for-blender"],
+      "disabled": false
     }
   }
 }

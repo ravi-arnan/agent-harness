@@ -70,3 +70,13 @@ public async Task<Order> LoadOrderAsync(
 - Use `dotnet format` for formatting and analyzer fixes
 - Keep `using` directives organized and remove unused imports
 - Prefer expression-bodied members only when they stay readable
+
+## Naming
+
+- `PascalCase` for types, methods, properties, events, and namespaces
+- `camelCase` for parameters and locals
+- `_camelCase` for private fields
+- `IPascalCase` for interfaces (`IRepository`)
+- `TPascalCase` for type parameters (`TResult`)
+- `Async` suffix on every method that returns a `Task`
+- `PascalCase` for constants, not `UPPER_SNAKE_CASE`

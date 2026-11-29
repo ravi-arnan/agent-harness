@@ -197,3 +197,12 @@ const validated: UserInput = userSchema.parse(input)
 - No `console.log` statements in production code
 - Use proper logging libraries instead
 - See hooks for automatic detection
+
+## Naming
+
+- `camelCase` for variables, functions, and methods
+- `PascalCase` for types, interfaces, enums, and components
+- No `I` prefix on interfaces (`User`, not `IUser`)
+- `UPPER_SNAKE_CASE` for module-level constants
+- `useX` for hooks (`useDebounce`)
+- File name matches the default export: `PascalCase` for components, `kebab-case` for utilities when the project already does that

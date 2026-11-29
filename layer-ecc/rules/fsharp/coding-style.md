@@ -110,3 +110,11 @@ open Swensen.Unquote
 open MyApp.Domain
 open MyApp.Infrastructure
 ```
+
+## Naming
+
+- `camelCase` for values, functions, and parameters
+- `PascalCase` for types, modules, union cases, and active patterns
+- `PascalCase` for file names, matching the module
+- `UPPER_SNAKE_CASE` only for literal constants that replace magic numbers
+- Avoid abbreviations in public module names, they are the API surface

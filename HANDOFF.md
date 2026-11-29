@@ -1,25 +1,43 @@
 # Project Handoff Status
 
-- **Tanggal & Waktu**: 2026-11-10 23:40 WITA
+- **Tanggal & Waktu**: 2026-11-26 21:50 WITA
 - **Branch**: main
 
 ## Status Terakhir
-- Mengintegrasikan Google Chrome Modern Web Guidance (`modern-web-guidance`), Supabase Best Practices (`supabase`), dan Vercel Guidelines (`vercel`) ke dalam `~/.claude/skills-library/` secara on-demand tanpa menambah token di system prompt harian.
-- Membuat wrapper CLI lokal ringan `~/.local/bin/mwg` berbasis cache npx offline (`mwg search`, `mwg retrieve`, `mwg legacy-scan`).
-- Memperbarui `layer-ecc/rules/web/patterns.md` dengan panduan Native Platform & Modern Standards (Baseline First).
-- Memperbarui `layer-ecc/rules/web/coding-style.md` dengan aturan Tailwind CSS v4 First (mencegah pembuatan `tailwind.config.js` v3).
-- Memperbarui daftar katalog router di `layer-personal/skills/skill-library/SKILL.md` (menjadi 31 library skills).
-- Memverifikasi integritas harness (`harness.mjs status` berstatus `clean: kit == machine`).
-- Seluruh perubahan telah di-commit (`4d590f7`) dan di-push ke `origin/main`.
 
-## Berkas Yang Diubah
-- `layer-ecc/rules/web/coding-style.md`
-- `layer-ecc/rules/web/patterns.md`
-- `layer-personal/skills/skill-library/SKILL.md`
-- `~/.local/bin/mwg`
-- `~/.claude/skills-library/modern-web-guidance/SKILL.md`
-- `~/.claude/skills-library/supabase/SKILL.md`
-- `~/.claude/skills-library/vercel/SKILL.md`
+### 1. Antigravity Multi-Account & Quota Monitor (`agy-accounts` / `agy-monitor`)
+- Membersihkan akun lama (`acc3` dan `acc4`) dan mendaftarkan akun aktif berbayar (`acc3`, Google AI Pro).
+- Memperbaiki bug deteksi tier pada `fetch_account_tier()`: API Google memisahkan `currentTier` (selalu `free-tier` untuk akun personal) dengan `paidTier` (`g1-pro-tier` untuk Google AI Pro). Kode kini membaca `paidTier` sehingga status akun berbayar terdeteksi akurat sebagai `Google AI Pro (Paid)`.
+- Menghapus referensi kuota model Argon yang sudah usang dari tampilan card, table, dan rekomendasi akun.
+- Menambahkan 5 fitur baru:
+  1. `agy-accounts rename <id> <nama_baru>`: Mengubah label tampilan akun tanpa login ulang.
+  2. `agy-smart` (atau `agy-accounts run auto`): Meluncurkan Antigravity otomatis menggunakan akun dengan kuota 5-jam paling optimal (memprioritaskan tier Google AI Pro).
+  3. `agy-accounts default <id>`: Mengganti akun default utama langsung dari CLI.
+  4. Auto-sync status tier live ke `accounts.json` setiap kali monitor dijalankan.
+  5. `agy-monitor --short` / `-s`: Format output satu baris ringkas untuk integrasi prompt atau status bar.
+
+### 2. Integrasi ke `agent-harness` (Portable Kit)
+- Memindahkan executable `agy-accounts` dan `agy-wt` ke dalam kit (`harnesses/antigravity/bin/`) dan me-link balik ke `~/.local/bin/`.
+- Mendaftarkan entri symlink pada `harness.mjs` dan dokumentasi tabel di `README.md`.
+- Menyusun dokumentasi teknis lengkap di `docs/antigravity-accounts.md`.
+- Melewati audit sanitasi keamanan (`scripts/sanitize.mjs`) dengan 0 temuan data sensitif.
+- Seluruh perubahan telah di-commit (`9af036d`) dan di-push ke `origin/main`.
+
+### 3. Pemulihan Discord Desktop (Wayland / Niri)
+- Mematikan proses zombie Discord yang menggantung tanpa jendela sejak sesi sebelumnya.
+- Membersihkan berkas stale lock (`SingletonLock`, `SingletonCookie`, `SingletonSocket`) di `~/.config/discord/`.
+- Memperbaiki file konfigurasi `~/.config/discord/settings.json` yang sebelumnya kosong (0 byte) dengan konfigurasi valid (`SKIP_HOST_UPDATE: true`, `SKIP_MODULE_UPDATE: true`).
+- Menjalankan ulang Discord dan memverifikasi jendela aplikasi telah muncul normal di Workspace 1 (Window ID 9).
+
+## Berkas Yang Diubah / Dibuat
+- `harnesses/antigravity/bin/agy-accounts`
+- `harnesses/antigravity/bin/agy-wt`
+- `harnesses/antigravity/skills/monitor/SKILL.md`
+- `docs/antigravity-accounts.md`
+- `harness.mjs`
+- `README.md`
+- `~/.config/discord/settings.json`
+- `~/.config/agy-accounts/accounts.json`
 
 ## Next Action (Langkah Selanjutnya)
-- Gunakan `mwg` atau panggil skill dari `skill-library` saat mengerjakan project frontend/web atau integrasi Supabase.
+- Gunakan `agy-smart` untuk mulai ngoding dengan akun Antigravity yang kuotanya paling optimal tanpa perlu cek kuota manual.

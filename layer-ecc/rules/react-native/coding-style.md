@@ -69,3 +69,11 @@ const styles = StyleSheet.create({ card: { padding: 16, backgroundColor: '#fff' 
 ## TypeScript
 
 All TypeScript rules from `rules/typescript/` apply (explicit types on public APIs, avoid `any`, Zod for validation, immutable updates). This file only adds RN-specific guidance on top.
+
+## Naming
+
+- `PascalCase` for components and their files (`UserCard.tsx`)
+- `camelCase` for hooks, handlers, and variables, `useX` for custom hooks
+- Platform files take the suffix (`Button.ios.tsx`, `Button.android.tsx`)
+- `StyleSheet` keys in `camelCase` (`container`, `headerTitle`)
+- `UPPER_SNAKE_CASE` for module-level constants

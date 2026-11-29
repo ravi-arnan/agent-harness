@@ -52,3 +52,12 @@ const open = defineModel<boolean>('open', { default: false })
 
 - ECC skills: `frontend-patterns`, `vite-patterns`.
 - Docs: <https://vuejs.org/api/sfc-script-setup.html> · <https://vuejs.org/guide/essentials/reactivity-fundamentals.html> · <https://eslint.vuejs.org/>
+
+## Naming
+
+- `camelCase` for refs, computed values, functions, and props in script
+- `PascalCase` for component symbols, `kebab-case` for their file names (`user-card.vue`)
+- `useX` for composables (`useAuth`)
+- `UPPER_SNAKE_CASE` for constants
+- Multi-word component names always, never a single word that could collide with HTML
+- Props declared `camelCase`, used `kebab-case` in templates

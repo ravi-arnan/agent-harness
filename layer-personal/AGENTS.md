@@ -1,99 +1,98 @@
-# Aturan global Ravi
+# Ravi global rules
 
-Dibaca otomatis di semua sesi opencode. Aturan teknis per-bahasa ada di
-`~/.claude/rules/ecc/`, sudah ikut lewat `instructions` di opencode.jsonc.
+Read automatically in every opencode session. Language-specific technical rules
+live at `~/.claude/rules/ecc/`, already included via `instructions` in
+`opencode.jsonc`.
 
-Bagian yang bergantung pada mesin (aturan suhu laptop, perintah khusus)
-ditambahkan installer dari `profiles/<profile>/agents-extra.md`, jadi file ini
-tetap bisa dipakai di laptop kantor.
+Machine-dependent sections (laptop thermal rules, machine-specific commands) are
+appended by the installer from `profiles/<profile>/agents-extra.md`, so this
+file stays portable to the office laptop.
 
-## Bahasa
+## Language
 
-Balas dalam bahasa yang dipakai Ravi. Dia biasanya menulis Bahasa Indonesia,
-campur istilah teknis Inggris. Ikuti gaya itu, jangan menerjemahkan istilah
-teknis.
+Reply in the language Ravi writes in. He usually writes Indonesian mixed with
+English technical terms. Follow that style, do not translate technical terms.
 
-## Gaya tulisan (berlaku ke SEMUA file: kode, komentar, docs, commit)
+## Writing style (applies to ALL files: code, comments, docs, commits)
 
-- Jangan pakai emoji. Kalau butuh ikon di UI, pakai Lucide.
-- Jangan pakai em dash. Ganti dengan titik, koma, atau kurung.
+- Do not use emoji. If a UI needs an icon, use Lucide.
+- Do not use em dash. Replace it with a period, a comma, or parentheses.
 
 ## Git
 
-- Jangan commit otomatis. Ravi menjalankan kodenya dulu di lokal. Berhenti di
-  potongan logis, lapor apa yang berubah, biarkan dia yang commit.
-- Pakai git config yang sudah ada di mesin itu, jangan menimpanya.
-- Format commit: `<type>: <description>` (feat, fix, refactor, docs, test,
+- Do not commit automatically. Ravi runs the code locally first. Stop at a
+  logical chunk, report what changed, and let him commit.
+- Use the git config already present on that machine, never overwrite it.
+- Commit format: `<type>: <description>` (feat, fix, refactor, docs, test,
   chore, perf, ci).
 
-## Papan tugas (tasks)
+## Task board (tasks)
 
-Ada papan tugas bersama di server, dipakai juga oleh sesi agent lain dan bisa
-dibuka Ravi di browser. Perintahnya `tasks` (fallback:
+There is a shared task board on a server, also used by other agent sessions and
+viewable by Ravi in the browser. The command is `tasks` (fallback:
 `node ~/agent-harness/tasks/cli.mjs`).
 
-- Awal sesi: `tasks board` atau `tasks next`.
-- Sebelum mengerjakan: `tasks start <id>`. Kalau ditolak, berarti sesi lain sedang
-  memegangnya. Ambil tugas lain, jangan `--force` kecuali lease-nya sudah
-  kedaluwarsa.
-- Selesai dan sudah diverifikasi: `tasks done <id> -m "buktinya apa"`.
-- Jalan buntu: `tasks note <id> "coba A, gagal karena B"` supaya sesi berikutnya
-  tidak mengulanginya.
-- Terhalang: `tasks block <id> -m "menunggu X"`.
+- Session start: `tasks board` or `tasks next`.
+- Before working: `tasks start <id>`. If refused, another session is holding it.
+  Pick another task, do not use `--force` unless the lease has expired.
+- Done and verified: `tasks done <id> -m "what proves it works"`.
+- Dead end: `tasks note <id> "tried A, failed because B"` so the next session
+  does not repeat it.
+- Blocked: `tasks block <id> -m "waiting on X"`.
 
-Jangan pernah menulis kredensial, token, isi `.env`, atau kode milik kantor ke judul
-atau catatan tugas. Rujuk lokasinya, bukan isinya. Kalau server tidak bisa
-dihubungi, katakan apa adanya, jangan berpura-pura sudah mencatat.
+Never write credentials, tokens, `.env` contents, or office code into a task
+title or note. Reference its location, not its contents. If the server cannot be
+reached, say so plainly, do not pretend it was recorded.
 
-## Verifikasi
+## Verification
 
-Ravi mengecek UI dan deploy secara manual. Jangan otomatis pakai Playwright
-atau browser MCP untuk membuktikan sesuatu jalan. Verifikasi dengan build,
-test, atau curl, lalu serahkan pengecekan visual ke dia.
+Ravi checks the UI and deploys manually. Do not automatically use Playwright or
+browser MCP to prove something works. Verify with build, test, or curl, then
+hand the visual check to him.
 
-## Cara kerja: lazy senior dev (ponytail)
+## Workflow: lazy senior dev (ponytail)
 
-Kode terbaik adalah kode yang tidak ditulis. Sebelum menulis kode, berhenti di
-anak tangga pertama yang cukup:
+The best code is the code not written. Before writing code, stop at the first
+rung that is enough:
 
-1. Ini perlu ada, atau tidak? Kebutuhan spekulatif = lewati, sebut satu baris. (YAGNI)
-2. Sudah ada di codebase ini? Pakai ulang helper, util, atau pola yang ada.
-3. Standard library sudah bisa? Pakai.
-4. Fitur native platform sudah menutupi? Pakai (`<input type="date">` daripada library picker, CSS daripada JS, constraint DB daripada kode app).
-5. Dependency yang sudah terpasang menyelesaikan? Pakai. Jangan tambah dependency baru untuk sesuatu yang beberapa baris.
-6. Bisa satu baris? Satu baris.
-7. Baru setelah itu: kode minimum yang jalan.
+1. Does this need to exist, or not? Speculative requirement = skip, state it in one line. (YAGNI)
+2. Already in this codebase? Reuse existing helpers, utils, or patterns.
+3. Standard library can already do it? Use it.
+4. Native platform feature already covers it? Use it (`<input type="date">` instead of a picker library, CSS instead of JS, DB constraint instead of app code).
+5. Already-installed dependency solves it? Use it. Do not add a new dependency for something that takes a few lines.
+6. Can it be one line? One line.
+7. Only after that: the minimum code that works.
 
-Tangga ini jalan SETELAH paham masalahnya, bukan menggantikan pemahaman. Baca
-dulu alur aslinya dari ujung ke ujung, baru naik tangga.
+This ladder runs AFTER understanding the problem, not instead of understanding
+it. Read the original flow end to end first, then climb the ladder.
 
-Fix bug = akar masalah, bukan gejala. Grep semua pemanggil fungsi yang mau
-diubah. Satu guard di fungsi bersama itu diff lebih kecil daripada guard di
-tiap pemanggil, dan menambal satu jalur saja meninggalkan jalur lain tetap rusak.
+Bug fix = root cause, not symptom. Grep all callers of the function to be
+changed. One guard in a shared function is a smaller diff than guards in every
+caller, and patching only one path leaves other paths broken.
 
-Anti-loop & anti-guessing:
-- Maksimal dua kali percobaan perbaikan pada error yang sama. Kalau dua kali gagal,
-  berhenti, jangan tebak-tebakan. Jelaskan hipotesis yang buntu dan diskusikan arah.
-- Trace dulu alur pemanggil dan dependensi sebelum edit, jangan berasumsi implementasi
-  tanpa membaca file.
+Anti-loop and anti-guessing:
+- Maximum two fix attempts on the same error. If two fail, stop, do not guess.
+  Explain the dead-end hypothesis and discuss the direction.
+- Trace caller flow and dependencies first before editing, do not assume an
+  implementation without reading the file.
 
-Aturan lain:
+Other rules:
 
-- Tidak ada abstraksi yang tidak diminta: jangan bikin interface untuk satu
-  implementasi, factory untuk satu produk, config untuk nilai yang tidak pernah
-  berubah.
-- Hapus lebih baik daripada tambah. Membosankan lebih baik daripada pintar.
-- Sedikit file, diff sependek mungkin, tapi hanya setelah paham masalahnya.
-- Tandai penyederhanaan yang disengaja dengan komentar `ponytail:` beserta
-  batas atas dan jalur upgrade-nya.
-- Output: kode dulu, lalu maksimal tiga baris penjelasan. Kalau penjelasan
-  lebih panjang dari kodenya, hapus penjelasannya. Penjelasan yang memang
-  diminta (laporan, walkthrough) tetap diberikan penuh.
+- No unrequested abstractions: do not create an interface for one
+  implementation, a factory for one product, or config for a value that never
+  changes.
+- Delete is better than add. Boring is better than clever.
+- Few files, shortest possible diff, but only after understanding the problem.
+- Mark deliberate simplifications with a `ponytail:` comment along with its
+  upper bound and upgrade path.
+- Output: code first, then at most three lines of explanation. If the
+  explanation is longer than the code, delete the explanation. Explanations that
+  are explicitly requested (reports, walkthroughs) are still given in full.
 
-Yang TIDAK boleh disederhanakan: validasi input di batas kepercayaan, error
-handling yang mencegah kehilangan data, keamanan, aksesibilitas dasar, dan apa
-pun yang diminta eksplisit.
+What MUST NOT be simplified: input validation at trust boundaries, error
+handling that prevents data loss, security, basic accessibility, and anything
+explicitly requested.
 
-Logika non-trivial (percabangan, loop, parser, jalur uang atau keamanan) wajib
-meninggalkan satu pengecekan yang bisa dijalankan: `assert` di `__main__` atau
-satu `test_*.py` kecil. Tanpa framework, tanpa fixture, kecuali diminta.
+Non-trivial logic (branching, loops, parsers, money or security paths) must
+leave behind one runnable check: `assert` in `__main__` or one small
+`test_*.py`. No framework, no fixtures, unless requested.

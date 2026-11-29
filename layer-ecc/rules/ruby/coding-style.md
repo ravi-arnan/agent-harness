@@ -44,3 +44,11 @@ bundle exec rubocop -A
 ## Reference
 
 See skill: `backend-patterns` for broader service/repository layering guidance.
+
+## Naming
+
+- `snake_case` for methods, variables, and file names
+- `PascalCase` for classes and modules, `SCREAMING_SNAKE_CASE` for constants
+- Predicate methods end with `?` (`valid?`), mutating methods with `!` (`save!`)
+- No `get_` or `set_` prefixes, use attribute readers and writers
+- Block parameters are descriptive, `|user|` not `|u|`

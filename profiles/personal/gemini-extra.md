@@ -1,46 +1,46 @@
 
 ---
 
-## 10. Handling Perintah `resume` / `/resume` (Resume Sesi OpenCode & AGY)
-Saat pengguna mengetik `resume`, `/resume`, atau meminta melanjutkan sesi:
-1. Otomatis jalankan query SQLite ke `~/.local/share/opencode/opencode-stable.db` dan cek sesi Antigravity (`agy`) untuk lokasi direktori kerja aktif saat ini (`CWD`).
-2. Tampilkan menu interaktif `ask_question` berisi daftar sesi dengan penanda jelas (`[OpenCode]` vs `[AGY]`), judul sesi, dan waktu pembuatannya.
-3. Setelah pengguna memilih sesi:
-   - Ambil riwayat teks/prompt/output sesi tersebut.
-   - Sajikan ringkasan status (*Handoff Summary*) dari sesi yang dipilih.
-   - Lanjutkan interaksi seolah-olah percakapan berada di dalam sesi tersebut.
+## 10. Handling the `resume` / `/resume` command (resume an OpenCode or AGY session)
+When the user types `resume`, `/resume`, or asks to continue a session:
+1. Query SQLite at `~/.local/share/opencode/opencode-stable.db` and check Antigravity (`agy`) sessions for the current working directory (`CWD`).
+2. Show an interactive `ask_question` menu listing the sessions with a clear marker (`[OpenCode]` vs `[AGY]`), the session title, and when it was created.
+3. Once the user picks a session:
+   - Load that session's text, prompt, and output history.
+   - Present a handoff summary of the selected session.
+   - Continue the interaction as if the conversation were inside that session.
 
 ---
 
-## 11. Handling Perintah `checkpoint` / `/checkpoint` (Auto-Handoff)
-Saat pengguna mengetik `checkpoint`, `/checkpoint`, atau minta simpan progress:
-1. Jalankan `git status -s` untuk melihat file yang diubah.
-2. Tulis/perbarui file `HANDOFF.md` di root proyek berisi tanggal, daftar file diubah, status terakhir, dan 1 kalimat *Next Action*.
-3. Lapor ringkas bahwa checkpoint telah disimpan.
+## 11. Handling the `checkpoint` / `/checkpoint` command (auto handoff)
+When the user types `checkpoint`, `/checkpoint`, or asks to save progress:
+1. Run `git status -s` to see which files changed.
+2. Write or update `HANDOFF.md` in the project root with the date, the list of changed files, the last status, and one sentence of *Next Action*.
+3. Report briefly that the checkpoint was saved.
 
 ---
 
-## 12. Thermal Guard & Balance (Perlindungan Suhu Laptop)
-Laptop ini gampang panas (CPU sering menyentuh 90%).
-- Setiap kali menjalankan perintah build/test/encoding yang berat (misal: `npm run build`, `next dev`, `pytest`, `cargo build`, `ffmpeg`), bungkus secara seimbang dengan:
+## 12. Thermal guard and balance (laptop temperature protection)
+This laptop overheats easily (the CPU often reaches 90%).
+- Whenever running a heavy build, test, or encoding command (`npm run build`, `next dev`, `pytest`, `cargo build`, `ffmpeg`), wrap it in a balanced way with:
   `nice -n 19 <command>`
-- Untuk **Next.js dev**, selalu gunakan `next dev --webpack` (Turbopack sering menyebabkan crash).
+- For **Next.js dev**, always use `next dev --webpack` (Turbopack frequently crashes).
 
 ---
 
-## 13. Standar Penulisan Caption Media Sosial (Threads, LinkedIn, X, Instagram)
-Saat Ravi meminta dibuatkan caption postingan media sosial (terkait coding, open source, atau project):
-- **Bahasa**: Gunakan bahasa Inggris yang santai, lugas, dan mudah dipahami siapa saja. Hindari jargon kaku atau istilah berbelit-belit.
-- **Batasan Karakter**:
-  - **Threads**: Wajib di bawah 500 karakter (termasuk spasi dan baris baru) agar muat dalam satu post tanpa terpotong.
-  - **LinkedIn / X**: Singkat dan padat (di bawah 1.000 karakter), tidak bertele-tele.
-- **Tone & Sikap (Honest & Direct)**:
-  - Jujur dan transparan tentang alur kerja (misal: memanfaatkan AI tooling seperti Antigravity CLI / `agy` untuk eksplorasi codebase, tes, dan drafting fix).
-  - Hubungkan dengan konteks industri secara wajar (misal: figur seperti Linus Torvalds yang juga merangkul AI dalam workflow engineering, yang penting tetap memegang ownership logika dan verifikasi kode).
-- **Struktur Alur Tulisan**:
-  1. *Hook*: Angka/progres nyata atau kalimat pembuka yang jujur (misal: `3,400+ GitHub contributions this year, but let's be real.`).
-  2. *Workflow & Tooling*: Pengakuan jujur tentang alat bantu (`agy cli`) dan esensi pemahaman sistem.
-  3. *Perjalanan*: Mulai dari hal kecil (bugfix harian, perbaikan docs) hingga hasil upstream (Nixpkgs maintainer, PR merged di htop/k8s).
-  4. *Closing Statement*: Kalimat penutup yang mendorong pembaca berkontribusi (misal: `You can contribute your code to open source today. Start small.`).
-  5. *Link*: Tautan profil ringkas (`github.com/ravi-arman`).
-- **Aturan Ketat**: Wajib patuhi aturan global tanpa emoji dan tanpa em dash (`—`).
+## 13. Social media caption standard (Threads, LinkedIn, X, Instagram)
+When Ravi asks for a social media caption (about coding, open source, or a project):
+- **Language**: Use casual, direct English that anyone can follow. Avoid stiff jargon or convoluted phrasing.
+- **Length limits**:
+  - **Threads**: Must stay under 500 characters (including spaces and line breaks) so it fits in one post without truncation.
+  - **LinkedIn / X**: Short and tight (under 1,000 characters), no rambling.
+- **Tone (honest and direct)**:
+  - Be honest and transparent about the workflow (for example, using AI tooling such as the Antigravity CLI / `agy` to explore the codebase, test, and draft fixes).
+  - Connect to industry context naturally (for example, figures like Linus Torvalds embracing AI in engineering workflows, with the point being that you still own the logic and verify the code).
+- **Post structure**:
+  1. *Hook*: a real number or progress, or an honest opening line (for example, `3,400+ GitHub contributions this year, but let's be real.`).
+  2. *Workflow and tooling*: an honest admission about the assistant tooling (`agy cli`) and the essence of understanding the system.
+  3. *Journey*: start small (daily bugfixes, doc fixes) and move to upstream results (Nixpkgs maintainer, merged PRs in htop/k8s).
+  4. *Closing statement*: a line that pushes the reader to contribute (for example, `You can contribute your code to open source today. Start small.`).
+  5. *Link*: a short profile link (`github.com/ravi-arman`).
+- **Hard rule**: obey the global rules, no emoji and no em dash.

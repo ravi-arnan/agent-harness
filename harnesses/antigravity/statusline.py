@@ -16,7 +16,7 @@ def get_quota_badge(data, model_name):
     if not quota:
         return ""
 
-    is_claude = "claude" in model_name.lower()
+    is_claude = ("claude" in model_name.lower()) or ("gpt" in model_name.lower())
     if is_claude:
         weekly = quota.get("3p-weekly", {}).get("remaining_fraction")
         short = quota.get("3p-5h", {}).get("remaining_fraction")

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # agy-wt: Run Antigravity CLI in an isolated Git worktree (like claude --worktree)
-set -e
+set -euo pipefail
 
 show_help() {
   cat << 'EOF'
@@ -9,6 +9,8 @@ agy-wt: Jalankan Antigravity CLI dalam Git Worktree terisolasi
 Penggunaan:
   agy-wt <branch>                     Buat/buka worktree branch dan jalankan agy
   agy-wt -a <id_akun> <branch>        Jalankan agy dengan akun tertentu (agy-accounts)
+  agy-wt -s <branch>                  Jalankan agy dengan akun paling optimal (smart)
+  agy-wt --kitty <branch>             Buka worktree di window Kitty baru (33.333% Niri)
   agy-wt list                         Lihat semua worktree yang sedang aktif
   agy-wt merge [branch]               Merge perubahan worktree ke main branch
   agy-wt remove <branch>              Hapus worktree yang sudah selesai
@@ -16,46 +18,68 @@ Penggunaan:
 Contoh:
   agy-wt feat-auth                    # Buat branch feat-auth di worktree dan buka agy
   agy-wt -a acc2 feat-payment         # Buka branch feat-payment menggunakan akun acc2
+  agy-wt -s --kitty feat-ui           # Buka di Kitty baru (33.333%) dengan akun optimal
   agy-wt list                         # Cek worktree aktif
   agy-wt merge feat-auth              # Merge setelah selesai review
 EOF
 }
 
-if [ "$1" = "-h" ] || [ "$1" = "--help" ] || [ "$1" = "help" ]; then
+if [[ "${1:-}" = "-h" ]] || [[ "${1:-}" = "--help" ]] || [[ "${1:-}" = "help" ]]; then
   show_help
   exit 0
 fi
 
-if [ "$1" = "list" ] || [ "$1" = "ls" ]; then
-  exec git-wt list "${@:2}"
+if [[ "${1:-}" = "list" ]] || [[ "${1:-}" = "ls" ]] || [[ "${1:-}" = "--list" ]]; then
+  if command -v git-wt >/dev/null 2>&1; then
+    exec git-wt list "${@:2}"
+  fi
+  exec git worktree list
 fi
 
-if [ "$1" = "merge" ]; then
+if [[ "${1:-}" = "merge" ]]; then
   exec git-wt merge "${@:2}"
 fi
 
-if [ "$1" = "remove" ] || [ "$1" = "rm" ]; then
-  exec git-wt remove "${@:2}"
+if [[ "${1:-}" = "remove" ]] || [[ "${1:-}" = "rm" ]] || [[ "${1:-}" = "--clean" ]]; then
+  if command -v git-wt >/dev/null 2>&1; then
+    exec git-wt remove "${@:2}"
+  fi
+  exec git worktree remove "${@:2}"
 fi
 
 # Check git repository
 if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  echo "Error: Perintah harus dijalankan di dalam Git repository."
+  echo "Error: Perintah harus dijalankan di dalam Git repository." >&2
   exit 1
 fi
 
 ACCOUNT=""
+SMART=false
+OPEN_KITTY=false
+WIDTH="33.333%"
 BRANCH=""
 EXTRA_ARGS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -a|--account)
-      ACCOUNT="$2"
+      ACCOUNT="${2:-}"
+      shift 2
+      ;;
+    -s|--smart)
+      SMART=true
+      shift
+      ;;
+    --kitty)
+      OPEN_KITTY=true
+      shift
+      ;;
+    --width)
+      WIDTH="${2:-33.333%}"
       shift 2
       ;;
     *)
-      if [ -z "$BRANCH" ]; then
+      if [[ -z "$BRANCH" ]]; then
         BRANCH="$1"
       else
         EXTRA_ARGS+=("$1")
@@ -65,16 +89,20 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [ -z "$BRANCH" ]; then
-  TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+if [[ -z "$BRANCH" ]]; then
+  TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
   BRANCH="agy/task-$TIMESTAMP"
   echo "Nama branch tidak diberikan. Membuat branch otomatis: $BRANCH"
 fi
 
-if [ -n "$ACCOUNT" ]; then
+if [[ "$SMART" == true ]] && [[ -z "$ACCOUNT" ]]; then
+  ACCOUNT="auto"
+fi
+
+if [[ -n "$ACCOUNT" ]] && [[ "$ACCOUNT" != "main" ]]; then
   EXEC_CMD="agy-accounts"
   EXEC_ARGS=("run" "$ACCOUNT")
-  if [ ${#EXTRA_ARGS[@]} -gt 0 ]; then
+  if [[ ${#EXTRA_ARGS[@]} -gt 0 ]]; then
     EXEC_ARGS+=("${EXTRA_ARGS[@]}")
   fi
 else
@@ -82,14 +110,57 @@ else
   EXEC_ARGS=("${EXTRA_ARGS[@]}")
 fi
 
+if [[ "$OPEN_KITTY" == true ]]; then
+  REPO_ROOT="$(git rev-parse --show-toplevel)"
+  SAFE_BRANCH="${BRANCH//\//-}"
+  WT_DIR="$REPO_ROOT/.worktrees/$SAFE_BRANCH"
+  if [[ ! -d "$WT_DIR" ]]; then
+    mkdir -p "$REPO_ROOT/.worktrees"
+    if git -C "$REPO_ROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
+      git -C "$REPO_ROOT" worktree add "$WT_DIR" "$BRANCH"
+    else
+      git -C "$REPO_ROOT" worktree add -b "$BRANCH" "$WT_DIR"
+    fi
+  fi
+
+  FULL_CMD="$EXEC_CMD"
+  for a in "${EXEC_ARGS[@]}"; do
+    FULL_CMD+=" $(printf '%q' "$a")"
+  done
+
+  get_focused_window_id() {
+    niri msg -j focused-window 2>/dev/null | grep -o '"id":[0-9]*' | head -n1 | cut -d: -f2 || true
+  }
+  prev_id=""
+  if [[ -n "${NIRI_SOCKET:-}" ]] && command -v niri >/dev/null 2>&1; then
+    prev_id="$(get_focused_window_id)"
+  fi
+
+  nohup kitty --directory "$WT_DIR" fish -c "${FULL_CMD}; exec fish" >/dev/null 2>&1 &
+  disown || true
+
+  if [[ -n "${NIRI_SOCKET:-}" ]] && command -v niri >/dev/null 2>&1; then
+    for _ in $(seq 1 60); do
+      cur_id="$(get_focused_window_id)"
+      if [[ -n "$cur_id" ]] && [[ "$cur_id" != "$prev_id" ]]; then
+        niri msg action set-column-width "$WIDTH" >/dev/null 2>&1 || true
+        exit 0
+      fi
+      sleep 0.05
+    done
+    niri msg action set-column-width "$WIDTH" >/dev/null 2>&1 || true
+  fi
+  exit 0
+fi
+
 if command -v git-wt >/dev/null 2>&1; then
-  if [ ${#EXEC_ARGS[@]} -gt 0 ]; then
+  if [[ ${#EXEC_ARGS[@]} -gt 0 ]]; then
     exec git-wt switch -c "$BRANCH" -x "$EXEC_CMD" -- "${EXEC_ARGS[@]}"
   else
     exec git-wt switch -c "$BRANCH" -x "$EXEC_CMD"
   fi
 else
-  REPO_ROOT=$(git rev-parse --show-toplevel)
+  REPO_ROOT="$(git rev-parse --show-toplevel)"
   WT_DIR="$REPO_ROOT/.worktrees/$BRANCH"
   mkdir -p "$REPO_ROOT/.worktrees"
   git worktree add -b "$BRANCH" "$WT_DIR"

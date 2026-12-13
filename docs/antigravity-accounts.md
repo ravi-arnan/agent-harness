@@ -1,91 +1,98 @@
 # Antigravity Multi-Account Manager & Quota Monitor
 
-Sistem manajemen multi-akun dan pemantau kuota resmi untuk Google Antigravity CLI (`agy`). Memungkinkan penggunaan beberapa akun Google (personal, kerja, Google AI Pro) dalam satu mesin tanpa konflik sesi atau bentrok token.
+Multi-account manager and quota monitor for Google Antigravity CLI (`agy`). Lets you use multiple Google accounts (personal, work, Google AI Pro) on one machine without session conflicts or token collisions.
 
 ---
 
-## 1. Arsitektur & Cara Kerja
+## 1. Architecture & How It Works
 
-### Isolasi Profil Sandbox
-Setiap profil akun sekunder (`type: profile`) diisolasi dalam direktori data mandiri di `~/.config/agy-accounts/profiles/<id>/`:
-- `data/` : Menyimpan database sesi dan GNOME Keyring terenkripsi.
-- `home/` : Mengisolasi environment `HOME` dan direktori `.gemini/` Antigravity CLI.
-- `config/` : Menyimpan pengaturan lokal profil.
+### Sandboxed Profile Isolation
+Each secondary account profile (`type: profile`) is isolated under `~/.config/agy-accounts/profiles/<id>/`:
+- `data/` : Stores session databases and the encrypted GNOME Keyring.
+- `home/` : Isolates the `HOME` environment and Antigravity CLI `.gemini/` directory.
+- `config/` : Stores profile-local configuration.
 
-### GNOME Keyring Headless
-OAuth2 token Antigravity disimpan melalui `secret-tool` dengan backend daemon `gnome-keyring-daemon` terisolasi per sesi (`dbus-run-session`). Setiap profil memiliki passphrase acak 128-bit di `.keyring_pass` dengan izin `0600`.
+Shared rules, hooks, skills, plugins, MCP config, statusline, and `settings.json` preferences (permission policy, model/orchestrator, `statusLine`, and merged `trustedWorkspaces`) are automatically synced from your primary `~/.gemini/antigravity-cli/settings.json`.
 
-### Deteksi Live Tier (Google AI Pro)
-Status langganan akun diambil secara real-time dari backend Google Cloud Code Assist:
+### Headless GNOME Keyring
+Antigravity OAuth2 tokens are stored via `secret-tool` backed by an isolated per-session `gnome-keyring-daemon` (`dbus-run-session`). Each profile gets a random 128-bit passphrase in `.keyring_pass` with `0600` permissions.
+
+### Live Tier Detection (Google AI Pro)
+Subscription tier is fetched in real time from the Google Cloud Code Assist backend:
 - **Endpoint**: `https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist`
-- **Pembedaan Tier**:
-  - `currentTier`: Lisensi platform IDE (`free-tier` untuk akun personal, `standard-tier` untuk Enterprise GCP).
-  - `paidTier`: Menentukan paket Google One / AI pengguna (`g1-pro-tier` untuk Google AI Pro, `free-tier` untuk Starter).
+- **Tier Fields**:
+  - `currentTier`: IDE platform license (`free-tier` for personal accounts, `standard-tier` for GCP Enterprise).
+  - `paidTier`: Identifies the user's Google One / AI plan (`g1-pro-tier` for Google AI Pro, `free-tier` for Starter).
 
 ---
 
-## 2. Perintah CLI
+## 2. CLI Commands
 
-### Monitor Kuota
+### Quota Monitor
 ```bash
-# Tampilan Card Responsif (Default)
+# Responsive card view (default)
 agy-monitor
 
-# Tampilan Tabel Rapi
+# Neat table view
 agy-monitor --table
 
-# Tampilan Satu Baris (Cocok untuk Prompt / Status Bar)
+# Single-line summary (for prompts or status bars)
 agy-monitor --short
 
-# Tampilan JSON Terstruktur (Untuk integrasi script)
+# Structured JSON output (for scripting)
 agy-monitor --json
 ```
 
-### Eksekusi & Smart Launch
+### Execution & Smart Launch
+Both `agy-smart` and `agy-accounts run` launch `agy` with `--dangerously-skip-permissions` enabled by default for unattended execution. Pass `--safe` (or `--no-bypass` / `--sandbox`) to keep interactive permission prompts.
+
 ```bash
-# Jalankan akun dengan kuota paling optimal secara otomatis
+# Automatically launch the account with the most headroom (full bypass enabled)
 agy-smart
 
-# Jalankan agy pada branch Git Worktree terisolasi
+# Opt out of permission bypass for interactive prompts
+agy-smart --safe
+
+# Launch agy inside an isolated Git worktree branch
 agy-smart -w feat-auth
 
-# Jalankan akun tertentu secara manual
+# Launch a specific account manually
 agy-accounts run acc3
 ```
 
-### Manajemen Akun
+### Account Management
 ```bash
-# Lihat daftar akun terdaftar
+# List registered accounts
 agy-accounts list
 
-# Tambah / login akun Google baru
-agy-accounts add acc3 "Akun Cadangan Pro"
+# Register / sign in a new Google account
+agy-accounts add acc3 "Backup Pro"
 
-# Ubah label nama akun
-agy-accounts rename acc3 "Akun Google Pro"
+# Rename an account label
+agy-accounts rename acc3 "Work Pro"
 
-# Tetapkan akun default utama
+# Set the default account
 agy-accounts default acc3
 
-# Hapus profil akun
+# Remove an account profile
 agy-accounts remove acc3
 ```
 
 ### Git Worktree Helper (`agy-wt`)
-Menjalankan sesi Antigravity dalam Git worktree terisolasi (mirip alur kerja `claude --worktree`):
+Run an Antigravity session inside an isolated Git worktree (similar to `claude --worktree`):
 ```bash
-agy-wt feat-fitur-baru          # Buka worktree dan jalankan akun default
-agy-wt -a acc3 feat-fitur-baru   # Buka worktree menggunakan profil acc3
-agy-wt list                     # Daftar worktree aktif
-agy-wt merge feat-fitur-baru    # Merge perubahan ke main branch
-agy-wt remove feat-fitur-baru   # Hapus worktree yang sudah selesai
+agy-wt feat-new-feature          # Open worktree and launch default account
+agy-wt -a acc3 feat-new-feature  # Open worktree using profile acc3
+agy-wt list                      # List active worktrees
+agy-wt merge feat-new-feature    # Merge changes into the main branch
+agy-wt remove feat-new-feature   # Remove a finished worktree
 ```
 
 ---
 
-## 3. Struktur Konfigurasi
+## 3. Configuration Structure
 
-Berkas konfigurasi disimpan di `~/.config/agy-accounts/accounts.json` (permission `0600`):
+Configuration is stored in `~/.config/agy-accounts/accounts.json` (`0600` permissions):
 
 ```json
 {
@@ -93,7 +100,7 @@ Berkas konfigurasi disimpan di `~/.config/agy-accounts/accounts.json` (permissio
   "accounts": [
     {
       "id": "main",
-      "name": "Akun Utama",
+      "name": "Primary Account",
       "email": "user@example.com",
       "type": "default",
       "tier": "Google AI Pro (Paid)"
@@ -108,4 +115,4 @@ Berkas konfigurasi disimpan di `~/.config/agy-accounts/accounts.json` (permissio
   ]
 }
 ```
-Setiap kali `agy-monitor` dijalankan, tier akun akan otomatis disinkronkan jika terdapat perubahan status langganan pada backend Google.
+Whenever `agy-monitor` runs, account tiers and emails are automatically synced if the Google backend reports a change.

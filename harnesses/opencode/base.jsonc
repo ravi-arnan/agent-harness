@@ -57,16 +57,16 @@
   // profile; an agent with no model of its own inherits the session model.
   "agent": {
     "vision": {
-      "description": "Baca gambar, screenshot, diagram, mockup",
+      "description": "Read images, screenshots, diagrams, and mockups",
       "mode": "primary",
-      "prompt": "Kamu membaca gambar untuk agent lain. Deskripsikan isi gambar secara teknis dan spesifik: teks yang terlihat, layout, warna, error message, angka. Jangan menebak yang tidak terlihat."
+      "prompt": "You inspect images for other agents. Describe image contents technically and specifically: visible text, layout, colors, error messages, and numbers. Do not guess anything that is not visible."
     },
     "fast": {
-      "description": "Iterasi cepat, tugas mekanis, edit kecil. Lebih ngebut dari model utama.",
+      "description": "Fast iteration, mechanical tasks, and small edits. Faster than the primary model.",
       "mode": "primary"
     },
     "auto": {
-      "description": "Tanpa konfirmasi permission (yolo). Pakai hanya di repo sendiri.",
+      "description": "Skip permission prompts (yolo). Use only in your own repositories.",
       "mode": "primary",
       "permission": "allow"
     }

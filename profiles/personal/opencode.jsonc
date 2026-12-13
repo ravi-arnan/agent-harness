@@ -7,8 +7,8 @@
   // why, is in harnesses/opencode/NOTES.md. Read that before re-enabling
   // anything commented out here.
 
-  // Otak utama: provider builtin `opencode` (zen), tidak butuh key file.
-  // Judul sesi, summary dan compaction jangan makan model utama.
+  // Primary model: built-in `opencode` (zen) provider, no key file needed.
+  // Session titles, summaries, and compaction should not consume the main model.
   "model": "opencode/deepseek-v4.1-flash-free",
   "small_model": "opencode/muse-spark-1.3-contributor-free",
 
@@ -20,8 +20,8 @@
         "baseURL": "https://api.hcnsec.cn/v1",
         "apiKey": "{file:~/.config/opencode/secrets/hcnsec.key}"
       },
-      // Dipakai round-robin via plugin/hcnsec-rotate.js (pool di
-      // secrets/hcnsec.keys). secrets/hcnsec.key = key pertama sebagai fallback.
+      // Used round-robin via plugin/hcnsec-rotate.js (pool in
+      // secrets/hcnsec.keys). secrets/hcnsec.key is the first key as fallback.
       "models": {
         "auto": { "name": "Auto (router)" }
       }
@@ -39,14 +39,14 @@
     },
     "9router": {
       "npm": "@ai-sdk/openai-compatible",
-      "name": "9router (lokal)",
+      "name": "9router (local)",
       "options": {
         "baseURL": "http://localhost:20128/v1",
         "apiKey": "{file:~/.config/opencode/secrets/9router.key}"
       },
-      // Service lokal, bukan cloud. Kalau mati: systemctl --user start 9router.
-      // Catatan: model oc/* sering TIDAK muncul di GET /v1/models 9router
-      // padahal routingnya jalan, jadi harus didaftarkan manual di sini.
+      // Local service, not cloud. If down: systemctl --user start 9router.
+      // Note: oc/* models often do NOT appear in 9router GET /v1/models
+      // even when routing works, so they must be registered manually here.
       "models": {
         "gemini/gemini-3.7-flash": { "name": "Gemini 3.7 Flash (1M, vision)" },
         "gemini/gemini-3.6-flash": { "name": "Gemini 3.6 Flash (1M, vision)" },
@@ -71,7 +71,7 @@
         "nvidia/nemotron-3.5-lightning": { "name": "Nemotron 3.5 Lightning (Pollinations, 262k)" }
       }
     },
-    // Diffusion LLM, OpenAI-compatible. mercury-2.5 pilihan utama.
+    // Diffusion LLM, OpenAI-compatible. mercury-2.5 is the primary choice.
     "inception": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "Inception Labs (diffusion)",
@@ -100,23 +100,23 @@
   },
 
   "agent": {
-    // Model ringan khusus laptop ini, lewat 9router.
+    // Lightweight models specific to this machine, routed through 9router.
     "vision": { "model": "9router/gemini/gemini-3.6-flash" },
     "fast": { "model": "9router/gemini/gemini-3.5-flash" }
   },
 
   "mcp": {
-    // Tunnel Tailscale pribadi. {{N8N_URL}} diisi dari ~/.config/harness/env;
-    // kalau kosong, entri ini dibuang saat render, bukan ditulis rusak.
+    // Personal Tailscale tunnel. {{N8N_URL}} comes from ~/.config/harness/env;
+    // when empty, this entry is dropped at render time instead of breaking.
     "n8n": {
       "type": "remote",
       "url": "{{N8N_URL}}/mcp-server/http",
       "headers": { "Authorization": "{file:~/.config/opencode/secrets/n8n-auth.txt}" },
       "enabled": true
     },
-    // Project ref diisi dari ~/.config/harness/env sebagai
-    // SUPABASE_PROJECT_REF, bukan ditulis di repo publik ini. Kalau kosong,
-    // entri-nya dibuang saat render.
+    // Project ref comes from ~/.config/harness/env as SUPABASE_PROJECT_REF
+    // rather than being committed to this public repo. When empty, the entry
+    // is dropped at render time.
     "supabase": {
       "type": "remote",
       "url": "https://mcp.supabase.com/mcp?project_ref={{SUPABASE_PROJECT_REF}}&features=docs%2Caccount%2Cdatabase%2Cdebugging%2Cdevelopment%2Cfunctions%2Cbranching%2Cstorage",

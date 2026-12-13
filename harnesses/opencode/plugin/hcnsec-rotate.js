@@ -1,4 +1,4 @@
-/** HCN SEC: rotasi API key (round-robin) khusus host itu, provider lain tidak tersentuh. Pool di secrets/hcnsec.keys (satu key per baris). */
+/** HCN SEC: round-robin API key rotation scoped to this host, leaving other providers untouched. Key pool lives in secrets/hcnsec.keys (one key per line). */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";

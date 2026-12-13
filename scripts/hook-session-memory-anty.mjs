@@ -32,7 +32,7 @@ process.stdin.on('end', () => {
           injectSteps: [
             {
               systemMessage: {
-                systemMessage: `[Auto-Memory] Checkpoint terdeteksi di HANDOFF.md:\n\n${lines}`,
+                systemMessage: `[Auto-Memory] Checkpoint detected in HANDOFF.md:\n\n${lines}`,
               },
             },
           ],

@@ -1,17 +1,17 @@
 #!/usr/bin/env node
-// Sinkron aset ~/.claude ke ~/.config/opencode.
+// Sync ~/.claude assets to ~/.config/opencode.
 //
-// Kenapa perlu konversi, bukan symlink: frontmatter agent Claude Code pakai
-// `tools: ["Read","Grep"]` (array nama tool Claude) dan `model: sonnet`.
-// opencode mau `tools: {read: true}` (object, nama lowercase) dan model
-// "provider/model". Satu file agent invalid bikin SELURUH config opencode
-// gagal load, jadi ini bukan sekadar kosmetik.
+// Why conversion is needed instead of a symlink: Claude Code agent frontmatter uses
+// `tools: ["Read","Grep"]` (Claude tool name array) and `model: sonnet`.
+// opencode expects `tools: {read: true}` (object, lowercase names) and model
+// "provider/model". A single invalid agent file causes the ENTIRE opencode config
+// to fail to load, so this is not merely cosmetic.
 //
-// Command aman di-symlink: opencode toleran terhadap frontmatter tambahan
-// (`argument-hint`) dan `$ARGUMENTS` sintaksnya sama.
+// Commands are safe to symlink: opencode tolerates extra frontmatter
+// (`argument-hint`) and `$ARGUMENTS` syntax is identical.
 //
-// Jalankan ulang tiap kali ~/.claude/agents berubah: node ~/.config/opencode/bin/sync-claude-assets.mjs
-// Cek drift tanpa menulis apa pun: node ~/.config/opencode/bin/sync-claude-assets.mjs status
+// Re-run whenever ~/.claude/agents changes: node ~/.config/opencode/bin/sync-claude-assets.mjs
+// Check drift without writing anything: node ~/.config/opencode/bin/sync-claude-assets.mjs status
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync, existsSync, lstatSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -26,27 +26,27 @@ const MANIFEST = join(HOME, '.config/opencode/.sync-manifest.json');
 const MODE = (process.argv[2] || 'sync').toLowerCase();
 const MARKER = '# generated: sync-claude-assets';
 
-// Satu-satunya tempat mengubah routing model subagent.
-// Kosong = ikut model sesi (dipilih di TUI / opencode.jsonc).
+// Single place to configure subagent model routing.
+// Empty = follow the session model (selected in TUI / opencode.jsonc).
 const MODEL = {
-  opus: '',                                          // ikut model sesi (oc/* mati 22 Agu 2026, jangan dipakai lagi)
-  sonnet: '',                                        // ikut model sesi
-  haiku: '9router/gemini/gemini-3.5-flash-lite',     // agent ringan
+  opus: '',                                          // follow session model (oc/* died 22 Aug 2026, do not reuse)
+  sonnet: '',                                        // follow session model
+  haiku: '9router/gemini/gemini-3.5-flash-lite',     // lightweight agents
 };
 
-// Nama tool Claude -> nama tool opencode. Yang tidak ada di sini diabaikan
-// (mis. tool MCP: di opencode aksesnya diatur lewat config mcp, bukan frontmatter).
+// Claude tool name -> opencode tool name. Anything missing here is ignored
+// (e.g. MCP tools: in opencode access is governed by mcp config, not frontmatter).
 const TOOLS = {
   read: 'read', write: 'write', edit: 'edit', multiedit: 'edit', notebookedit: 'edit',
   grep: 'grep', glob: 'glob', bash: 'bash', ls: 'list', list: 'list',
   webfetch: 'webfetch', websearch: 'websearch', task: 'task', todowrite: 'todowrite',
   skill: 'skill',
 };
-// Tool yang di-false-kan eksplisit kalau agent tidak memintanya (read-only agent
-// harus benar-benar read-only, bukan sekadar tidak disebut).
+// Tools explicitly set to false when an agent does not request them (read-only
+// agents must be strictly read-only, not merely omitting the keys).
 const MUTATING = ['write', 'edit', 'patch', 'bash'];
 
-// Command khusus Claude Code yang tidak ada padanannya di opencode.
+// Claude Code-specific commands with no equivalent in opencode.
 const SKIP_COMMANDS = new Set(['auto-update.md', 'cost-report.md', 'statusline.md']);
 
 function parseFrontmatter(text) {
@@ -57,7 +57,7 @@ function parseFrontmatter(text) {
   for (const line of m[1].split('\n')) {
     const kv = /^([a-zA-Z0-9_-]+):\s*(.*)$/.exec(line);
     if (kv) { key = kv[1]; fm[key] = kv[2]; }
-    else if (key && line.trim()) fm[key] += ' ' + line.trim(); // nilai multi-baris
+    else if (key && line.trim()) fm[key] += ' ' + line.trim(); // multi-line value
   }
   return [fm, text.slice(m[0].length)];
 }
@@ -65,7 +65,7 @@ function parseFrontmatter(text) {
 function toolList(raw) {
   if (!raw) return null;
   const v = raw.trim();
-  if (v === '*' || v === 'all') return null; // semua tool: jangan batasi
+  if (v === '*' || v === 'all') return null; // all tools: do not restrict
   return v.replace(/^\[|\]$/g, '')
     .split(',')
     .map((t) => t.trim().replace(/^["']|["']$/g, '').toLowerCase())
@@ -81,13 +81,13 @@ function sha1(s) {
   return createHash('sha1').update(s).digest('hex').slice(0, 12);
 }
 
-// Konversi satu agent Claude -> konten agent opencode. Pure (tanpa I/O tulis),
-// supaya mode status bisa bandingkan tanpa menyentuh disk.
+// Convert one Claude agent -> opencode agent content. Pure (no write I/O),
+// so status mode can compare without touching disk.
 function convertAgent(text) {
   const [fm, body] = parseFrontmatter(text);
   if (!fm) return null;
 
-  const lines = ['---', `# generated: sync-claude-assets, jangan diedit manual`];
+  const lines = ['---', `# generated: sync-claude-assets, do not edit manually`];
   lines.push(`description: ${yamlString(fm.description)}`);
   lines.push('mode: subagent');
 
@@ -115,7 +115,7 @@ function readManifest() {
   }
 }
 
-// Peta ekspektasi: { agents: {file: content}, commands: [file] }
+// Expected map: { agents: {file: content}, commands: [file] }
 function expected() {
   const agents = {};
   for (const file of readdirSync(SRC_AGENTS).filter((f) => f.endsWith('.md'))) {
@@ -134,43 +134,43 @@ if (MODE === 'status') {
 
   for (const [file, content] of Object.entries(exp.agents)) {
     const dst = join(DST_AGENTS, file);
-    if (!existsSync(dst)) drift.needSync.push(`agent/${file} (baru di ~/.claude)`);
+    if (!existsSync(dst)) drift.needSync.push(`agent/${file} (new in ~/.claude)`);
     else if (readFileSync(dst, 'utf8') !== content) {
-      if (prev?.agents?.[file] === sha1(content)) drift.edited.push(`agent/${file} (output diubah manual)`);
-      else drift.needSync.push(`agent/${file} (source berubah)`);
+      if (prev?.agents?.[file] === sha1(content)) drift.edited.push(`agent/${file} (output edited manually)`);
+      else drift.needSync.push(`agent/${file} (source changed)`);
     }
   }
   for (const f of readdirSync(DST_AGENTS)) {
     const dst = join(DST_AGENTS, f);
     if (f.endsWith('.md') && readFileSync(dst, 'utf8').includes(MARKER) && !exp.agents[f]) {
-      drift.orphan.push(`agent/${f} (source di ~/.claude sudah hilang)`);
+      drift.orphan.push(`agent/${f} (source in ~/.claude removed)`);
     }
   }
   for (const file of exp.commands) {
     const dst = join(DST_COMMANDS, file);
     if (lstatSync(dst, { throwIfNoEntry: false })?.isSymbolicLink() && !existsSync(dst)) {
-      drift.brokenLink.push(`command/${file} (symlink putus)`);
-    } else if (!existsSync(dst)) drift.needSync.push(`command/${file} (belum di-link)`);
+      drift.brokenLink.push(`command/${file} (broken symlink)`);
+    } else if (!existsSync(dst)) drift.needSync.push(`command/${file} (not linked yet)`);
   }
 
   const total = Object.values(drift).reduce((n, a) => n + a.length, 0);
-  if (!prev) console.log('manifest: belum ada (sync belum pernah jalan di mesin ini)');
+  if (!prev) console.log('manifest: missing (sync has never run on this machine)');
   for (const [k, items] of Object.entries(drift)) {
     for (const i of items) console.log(`${k}: ${i}`);
   }
-  console.log(total ? `drift: ${total} item, jalankan sync tanpa argumen` : 'bersih: tidak ada drift');
+  console.log(total ? `drift: ${total} item(s), run sync with no arguments` : 'clean: no drift');
   process.exit(total || !prev ? 1 : 0);
 }
 
 if (MODE !== 'sync') {
-  console.error(`mode tidak dikenal: ${MODE} (pakai: sync | status)`);
+  console.error(`unknown mode: ${MODE} (use: sync | status)`);
   process.exit(2);
 }
 
 mkdirSync(DST_AGENTS, { recursive: true });
 mkdirSync(DST_COMMANDS, { recursive: true });
 
-// Bersihkan hasil generate lama supaya agent yang dihapus di ~/.claude ikut hilang.
+// Remove previously generated agents so agents deleted in ~/.claude are also removed.
 for (const f of readdirSync(DST_AGENTS)) {
   if (f.endsWith('.md') && readFileSync(join(DST_AGENTS, f), 'utf8').includes(MARKER)) {
     rmSync(join(DST_AGENTS, f));
@@ -186,10 +186,10 @@ for (const [file, content] of Object.entries(exp.agents)) {
   agents++;
 }
 
-// Buang symlink yang sumbernya sudah hilang. Agent di atas sudah dibersihkan
-// lewat rmSync, command belum: dulu command yang dihapus/dikarantina di
-// ~/.claude/commands meninggalkan symlink putus di sini, dan opencode tetap
-// mendaftarkannya sampai gagal dibaca.
+// Prune symlinks whose source files are gone. Agents above were already cleaned
+// via rmSync, but commands were not: commands deleted or quarantined in
+// ~/.claude/commands left broken symlinks behind, and opencode still registered
+// them until reading failed.
 let pruned = 0;
 for (const f of readdirSync(DST_COMMANDS)) {
   const dst = join(DST_COMMANDS, f);
@@ -215,6 +215,6 @@ writeFileSync(MANIFEST, JSON.stringify({
   commands: exp.commands,
 }, null, 2) + '\n');
 
-console.log(`agent: ${agents} dikonversi -> ${DST_AGENTS}`);
-console.log(`command: ${commands} di-symlink -> ${DST_COMMANDS}${pruned ? `, ${pruned} symlink putus dibuang` : ''}`);
+console.log(`agent: ${agents} converted -> ${DST_AGENTS}`);
+console.log(`command: ${commands} symlinked -> ${DST_COMMANDS}${pruned ? `, ${pruned} broken symlink(s) pruned` : ''}`);
 console.log(`manifest: ${MANIFEST}`);

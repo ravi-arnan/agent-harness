@@ -4,23 +4,23 @@ set -euo pipefail
 
 show_help() {
   cat << 'EOF'
-agy-wt: Jalankan Antigravity CLI dalam Git Worktree terisolasi
+agy-wt: Run Antigravity CLI in an isolated Git worktree
 
-Penggunaan:
-  agy-wt <branch>                     Buat/buka worktree branch dan jalankan agy
-  agy-wt -a <id_akun> <branch>        Jalankan agy dengan akun tertentu (agy-accounts)
-  agy-wt -s <branch>                  Jalankan agy dengan akun paling optimal (smart)
-  agy-wt --kitty <branch>             Buka worktree di window Kitty baru (33.333% Niri)
-  agy-wt list                         Lihat semua worktree yang sedang aktif
-  agy-wt merge [branch]               Merge perubahan worktree ke main branch
-  agy-wt remove <branch>              Hapus worktree yang sudah selesai
+Usage:
+  agy-wt <branch>                     Create/open worktree branch and run agy
+  agy-wt -a <account_id> <branch>     Run agy with a specific account (agy-accounts)
+  agy-wt -s <branch>                  Run agy with the best available account (smart)
+  agy-wt --kitty <branch>             Open worktree in a new Kitty window (33.333% Niri)
+  agy-wt list                         List all active worktrees
+  agy-wt merge [branch]               Merge worktree changes into the main branch
+  agy-wt remove <branch>              Remove a completed worktree
 
-Contoh:
-  agy-wt feat-auth                    # Buat branch feat-auth di worktree dan buka agy
-  agy-wt -a acc2 feat-payment         # Buka branch feat-payment menggunakan akun acc2
-  agy-wt -s --kitty feat-ui           # Buka di Kitty baru (33.333%) dengan akun optimal
-  agy-wt list                         # Cek worktree aktif
-  agy-wt merge feat-auth              # Merge setelah selesai review
+Examples:
+  agy-wt feat-auth                    # Create feat-auth branch in a worktree and launch agy
+  agy-wt -a acc2 feat-payment         # Open feat-payment branch using account acc2
+  agy-wt -s --kitty feat-ui           # Open in new Kitty window (33.333%) with best account
+  agy-wt list                         # Check active worktrees
+  agy-wt merge feat-auth              # Merge after review
 EOF
 }
 
@@ -49,7 +49,7 @@ fi
 
 # Check git repository
 if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  echo "Error: Perintah harus dijalankan di dalam Git repository." >&2
+  echo "Error: Must be run inside a Git repository." >&2
   exit 1
 fi
 
@@ -92,7 +92,7 @@ done
 if [[ -z "$BRANCH" ]]; then
   TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
   BRANCH="agy/task-$TIMESTAMP"
-  echo "Nama branch tidak diberikan. Membuat branch otomatis: $BRANCH"
+  echo "No branch name provided. Creating automatic branch: $BRANCH"
 fi
 
 if [[ "$SMART" == true ]] && [[ -z "$ACCOUNT" ]]; then

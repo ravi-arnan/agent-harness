@@ -25,7 +25,7 @@ export const ResumePlugin = async ({ directory, worktree, $, client }) => {
             return "No sessions found or failed to parse: " + raw.slice(0, 500)
           }
           // strict per-folder like Claude's /resume: only directory === cwd
-          // (jangan ikut global, biar tidak bocor ke folder lain)
+          // (exclude global sessions so they do not leak across folders)
           const cwd = directory
           const filtered = sessions.filter(s => {
             const dir = s.directory || ""

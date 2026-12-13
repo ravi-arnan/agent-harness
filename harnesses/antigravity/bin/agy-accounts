@@ -35,7 +35,7 @@ def ensure_config():
             "accounts": [
                 {
                     "id": "main",
-                    "name": "Akun Utama",
+                    "name": "Primary Account",
                     "email": "-",
                     "type": "default"
                 }
@@ -129,21 +129,49 @@ def sync_profile_customizations(profile_dir: Path):
     _ensure_symlink(real_home / ".gitconfig", home_dir / ".gitconfig")
     _ensure_symlink(real_home / ".config" / "gh", cfg_dir / "gh")
 
-    # Sync statusLine setting into profile's antigravity-cli/settings.json if missing
+    # Sync preferences and permission policy from primary antigravity-cli/settings.json
     real_settings_path = real_gem / "antigravity-cli" / "settings.json"
     prof_settings_path = prof_gem / "antigravity-cli" / "settings.json"
     if real_settings_path.exists():
         try:
             real_s = json.loads(real_settings_path.read_text(encoding="utf-8"))
-            if "statusLine" in real_s:
-                prof_s = {}
-                if prof_settings_path.exists():
-                    prof_s = json.loads(prof_settings_path.read_text(encoding="utf-8"))
-                if "statusLine" not in prof_s:
-                    prof_s["statusLine"] = real_s["statusLine"]
-                    prof_settings_path.parent.mkdir(parents=True, exist_ok=True)
-                    prof_settings_path.write_text(json.dumps(prof_s, indent=2) + "\n", encoding="utf-8")
-                    prof_settings_path.chmod(0o600)
+            prof_s = {}
+            if prof_settings_path.exists():
+                prof_s = json.loads(prof_settings_path.read_text(encoding="utf-8"))
+            changed = False
+
+            sync_keys = (
+                "$schema",
+                "allowNonWorkspaceAccess",
+                "artifactReviewPolicy",
+                "model",
+                "orchestrator",
+                "runningLightSpeed",
+                "stack_with_default",
+                "statusLine",
+                "toolPermission",
+            )
+            for key in sync_keys:
+                if key in real_s and prof_s.get(key) != real_s[key]:
+                    prof_s[key] = real_s[key]
+                    changed = True
+
+            if isinstance(real_s.get("trustedWorkspaces"), list):
+                existing_ws = prof_s.get("trustedWorkspaces")
+                merged_ws = list(existing_ws) if isinstance(existing_ws, list) else []
+                seen_ws = set(merged_ws)
+                for ws in real_s["trustedWorkspaces"]:
+                    if ws not in seen_ws:
+                        merged_ws.append(ws)
+                        seen_ws.add(ws)
+                if prof_s.get("trustedWorkspaces") != merged_ws:
+                    prof_s["trustedWorkspaces"] = merged_ws
+                    changed = True
+
+            if changed:
+                prof_settings_path.parent.mkdir(parents=True, exist_ok=True)
+                prof_settings_path.write_text(json.dumps(prof_s, indent=2) + "\n", encoding="utf-8")
+                prof_settings_path.chmod(0o600)
         except Exception:
             pass
 
@@ -263,7 +291,7 @@ def parse_iso_countdown(iso_str):
         dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
         now = datetime.now(timezone.utc)
         diff = (dt - now).total_seconds()
-        local_time_str = dt.astimezone().strftime("%H:%M WITA")
+        local_time_str = dt.astimezone().strftime("%H:%M %Z")
         if diff <= 0:
             return "Refreshed", local_time_str, 0
         hours = int(diff // 3600)
@@ -271,11 +299,11 @@ def parse_iso_countdown(iso_str):
         if hours > 24:
             days = hours // 24
             rem_h = hours % 24
-            return f"dlm {days}h {rem_h}j", local_time_str, diff
+            return f"in {days}d {rem_h}h", local_time_str, diff
         elif hours > 0:
-            return f"dlm {hours}j {mins}m", local_time_str, diff
+            return f"in {hours}h {mins}m", local_time_str, diff
         else:
-            return f"dlm {mins}m", local_time_str, diff
+            return f"in {mins}m", local_time_str, diff
     except Exception:
         return "-", "-", 0
 
@@ -317,9 +345,9 @@ def fetch_quota_for_account(acc):
                 "id": acc_id,
                 "name": acc_name,
                 "email": acc_email,
-                "tier": "Belum login",
+                "tier": "Not logged in",
                 "status": "unauthenticated",
-                "error": "Belum login (jalankan: agy-accounts add " + acc_id + ")",
+                "error": "Not logged in (run: agy-accounts add " + acc_id + ")",
                 "gemini_5h": 0, "gemini_weekly": 0,
                 "claude_5h": 0, "claude_weekly": 0,
                 "refresh_gemini_5h": "-", "refresh_claude_5h": "-",
@@ -364,9 +392,9 @@ def fetch_quota_for_account(acc):
             "id": acc_id,
             "name": acc_name,
             "email": acc_email,
-            "tier": "Belum login",
+            "tier": "Not logged in",
             "status": "unauthenticated",
-            "error": "Belum login (jalankan: agy-accounts login " + acc_id + ")",
+            "error": "Not logged in (run: agy-accounts login " + acc_id + ")",
             "gemini_5h": 0, "gemini_weekly": 0,
             "claude_5h": 0, "claude_weekly": 0,
             "refresh_gemini_5h": "-", "refresh_claude_5h": "-",
@@ -451,15 +479,15 @@ def cmd_monitor(args):
     cfg = load_config()
     accounts = cfg.get("accounts", [])
     if not accounts:
-        print("Belum ada akun terdaftar di ~/.config/agy-accounts/accounts.json.")
-        print("Gunakan: agy-accounts add <id> [nama]")
+        print("No accounts registered in ~/.config/agy-accounts/accounts.json.")
+        print("Run: agy-accounts add <id> [name]")
         return
 
     is_json = "--json" in args
     is_short = "--short" in args or "-s" in args or "--compact" in args
 
     if not is_json and not is_short:
-        print(f"{CLR_BOLD}Mengambil status kuota ({len(accounts)} akun Google)...{CLR_RESET}\n")
+        print(f"{CLR_BOLD}Fetching quota status ({len(accounts)} Google account{'s' if len(accounts) != 1 else ''})...{CLR_RESET}\n")
 
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
@@ -512,7 +540,7 @@ def cmd_monitor(args):
                 pro_tag = " [Pro]" if "Paid" in r.get("tier", "") else ""
                 ref_time = ""
                 if r['refresh_gemini_5h'] != "-":
-                    m_time = re.search(r'dlm\s+([0-9a-z\s]+)\s*\(', r['refresh_gemini_5h'])
+                    m_time = re.search(r'in\s+([0-9a-z\s]+)\s*\(', r['refresh_gemini_5h'])
                     if m_time:
                         ref_time = f" ({m_time.group(1).strip()})"
                 items.append(f"[{aid}{pro_tag}: {color_pct(pct)}{ref_time}]")
@@ -538,8 +566,8 @@ def cmd_monitor(args):
         
         print(sep)
         header = (
-            f"| {'Akun':<{col_acc}} "
-            f"| {'Email Google':<{col_email}} "
+            f"| {'Account':<{col_acc}} "
+            f"| {'Google Email':<{col_email}} "
             f"| {'Tier':<{col_tier}} "
             f"| {'Gemini (5h / Wk)':<{col_gemini}} "
             f"| {'Claude/GPT (5h/W)':<{col_claude}} "
@@ -593,9 +621,9 @@ def cmd_monitor(args):
                 print(f"{CLR_BOLD}[{acc_id}] {name}{CLR_RESET}")
                 print(f"  Email      : {email}")
                 print(f"  Tier       : {color_tier(tier)}")
-                print(f"  Gemini     : {g_5h} (5-Jam)  |  {g_wk} (Mingguan)")
-                print(f"  Claude/GPT : {c_5h} (5-Jam)  |  {c_wk} (Mingguan)")
-                print(f"  Reset 5-Jam: {ref}")
+                print(f"  Gemini     : {g_5h} (5h)  |  {g_wk} (Weekly)")
+                print(f"  Claude/GPT : {c_5h} (5h)  |  {c_wk} (Weekly)")
+                print(f"  5h Reset   : {ref}")
             else:
                 err = r.get("error", "Error")
                 print(f"{CLR_BOLD}[{acc_id}] {name}{CLR_RESET}")
@@ -605,30 +633,30 @@ def cmd_monitor(args):
             print(divider)
 
     if best_acc and best_acc['status'] == 'ok':
-        print(f"\n{CLR_BOLD}Rekomendasi Akun Saat Ini:{CLR_RESET}")
+        print(f"\n{CLR_BOLD}Recommended Account:{CLR_RESET}")
         print(f"  -> {CLR_GREEN}{best_acc['name']} [{best_acc['id']}]{CLR_RESET} ({best_acc['email']})")
-        g_rec = f"Gemini 5-Jam {best_acc['gemini_5h']}%" if best_acc['gemini_5h'] is not None else f"Gemini Mingguan {best_acc.get('gemini_weekly', 0)}%"
-        c_rec = f"Claude/GPT {best_acc['claude_5h']}%" if best_acc['claude_5h'] is not None else f"Claude/GPT Mingguan {best_acc.get('claude_weekly', 0)}%"
+        g_rec = f"Gemini 5h {best_acc['gemini_5h']}%" if best_acc['gemini_5h'] is not None else f"Gemini Weekly {best_acc.get('gemini_weekly', 0)}%"
+        c_rec = f"Claude/GPT {best_acc['claude_5h']}%" if best_acc['claude_5h'] is not None else f"Claude/GPT Weekly {best_acc.get('claude_weekly', 0)}%"
         rec_parts = [g_rec, c_rec]
-        print(f"     Sisa Kuota: {', '.join(rec_parts)}")
-    print("\nPetunjuk Perintah:")
-    print("  - Buka CLI akun    : agy-accounts run <id>")
-    print("  - Tambah akun baru : agy-accounts add <id> [nama]")
-    print("  - Monitor berkala  : agy-monitor")
+        print(f"     Remaining Quota: {', '.join(rec_parts)}")
+    print("\nQuick Commands:")
+    print("  - Launch account CLI : agy-accounts run <id>")
+    print("  - Add new account    : agy-accounts add <id> [name]")
+    print("  - Check quota        : agy-monitor")
 
 def cmd_list(args):
     cfg = load_config()
     accounts = cfg.get("accounts", [])
-    print(f"Daftar Akun Terdaftar ({len(accounts)}):")
+    print(f"Registered Accounts ({len(accounts)}):")
     for a in accounts:
         def_mark = " (DEFAULT)" if a.get("id") == cfg.get("default") else ""
         tier = a.get("tier", "Free (Preview Pro)")
-        print(f"  [{a['id']}]{def_mark} {a.get('name')} - {a.get('email')} | Tier: {tier} (tipe: {a.get('type')})")
+        print(f"  [{a['id']}]{def_mark} {a.get('name')} - {a.get('email')} | Tier: {tier} (type: {a.get('type')})")
 
 def cmd_add(args):
     if len(args) < 1:
-        print("Penggunaan: agy-accounts add <id> [nama_label]")
-        print("Contoh:     agy-accounts add acc2 'Akun Kantor'")
+        print("Usage:   agy-accounts add <id> [label]")
+        print("Example: agy-accounts add acc2 'Work Account'")
         return
 
     acc_id = args[0].strip().lower()
@@ -637,8 +665,8 @@ def cmd_add(args):
 
     existing = [a for a in cfg.get("accounts", []) if a["id"] == acc_id]
     if existing and "--force" not in args and not sys.argv[1].lower().startswith("log"):
-        print(f"Akun dengan ID '{acc_id}' sudah terdaftar.")
-        ans = input("Apakah ingin login ulang untuk akun ini? (y/N): ")
+        print(f"Account '{acc_id}' is already registered.")
+        ans = input("Re-authenticate this account? (y/N): ")
         if ans.lower() != 'y':
             return
 
@@ -668,10 +696,10 @@ def cmd_add(args):
 
     passphrase = get_profile_passphrase(profile_dir)
 
-    print(f"\nMemulai alur otentikasi resmi untuk profil '{acc_id}'...")
-    print("Browser akan terbuka otomatis dengan halaman Sign-In Google resmi.")
-    print("Silakan login ke akun Google yang diinginkan.\n")
-    print("Setelah login berhasil di CLI Antigravity, ketik /exit untuk selesai.\n")
+    print(f"\nStarting official authentication flow for profile '{acc_id}'...")
+    print("Your browser will open automatically with the Google Sign-In page.")
+    print("Please sign in to the desired Google account.\n")
+    print("After signing in inside Antigravity CLI, type /exit to finish.\n")
 
     add_script = (
         f'export HOME="{home_dir}"; '
@@ -686,7 +714,7 @@ def cmd_add(args):
         # Run interactive agy session in isolated profile
         subprocess.run(base_cmd, check=True)
     except Exception as e:
-        print(f"Error saat menjalankan sesi login: {e}")
+        print(f"Error running login session: {e}")
         return
 
     # Try to detect email from keyring first, then fallback to logs
@@ -708,7 +736,7 @@ def cmd_add(args):
                     pass
 
     if detected_email == "-":
-        user_email = input(f"Masukkan email untuk profil '{acc_id}' (opsional): ").strip()
+        user_email = input(f"Enter email for profile '{acc_id}' (optional): ").strip()
         if user_email:
             detected_email = user_email
 
@@ -728,13 +756,13 @@ def cmd_add(args):
     cfg["accounts"] = accounts
     save_config(cfg)
 
-    print(f"\nBerhasil mendaftarkan akun '{acc_id}' ({detected_email}) [Tier: {detected_tier}]!")
-    print(f"Gunakan 'agy-accounts run {acc_id}' untuk menggunakan profil ini.")
-    print("Jalankan 'agy-monitor' untuk melihat dashboard kuota.")
+    print(f"\nRegistered account '{acc_id}' ({detected_email}) [Tier: {detected_tier}].")
+    print(f"Run 'agy-accounts run {acc_id}' to launch with this profile.")
+    print("Run 'agy-monitor' to view the quota dashboard.")
 
 def cmd_run(args):
     if len(args) < 1:
-        print("Penggunaan: agy-accounts run <id|auto> [-w branch] [opsi_agy...]")
+        print("Usage: agy-accounts run <id|auto> [-w branch] [agy_options...]")
         return
     acc_id = args[0]
     extra_args = args[1:]
@@ -742,12 +770,12 @@ def cmd_run(args):
     cfg = load_config()
     accounts = cfg.get("accounts", [])
     if not accounts:
-        print("Belum ada akun terdaftar.")
+        print("No accounts registered yet.")
         return
 
     # Auto-select best account
     if acc_id.lower() in ("auto", "best", "smart"):
-        print(f"{CLR_BOLD}Mencari akun dengan kuota paling optimal...{CLR_RESET}")
+        print(f"{CLR_BOLD}Selecting account with the most optimal quota...{CLR_RESET}")
         results = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
             future_to_acc = {executor.submit(fetch_quota_for_account, a): a for a in accounts}
@@ -768,13 +796,13 @@ def cmd_run(args):
 
         if not best_acc or ((best_acc['gemini_5h'] is not None and best_acc['gemini_5h'] <= 0) and (best_acc['gemini_weekly'] or 0) <= 0):
             if best_acc:
-                print(f"{CLR_YELLOW}Perhatian: Kuota Gemini pada akun terbaik [{best_acc['id']}] habis.{CLR_RESET}")
+                print(f"{CLR_YELLOW}Warning: Gemini quota on the best account [{best_acc['id']}] is exhausted.{CLR_RESET}")
             else:
                 best_acc = next((a for a in accounts if a["id"] == cfg.get("default")), accounts[0])
 
         acc_id = best_acc["id"]
         g5_display = f"{best_acc.get('gemini_5h')}%" if best_acc.get('gemini_5h') is not None else f"{best_acc.get('gemini_weekly', 0)}% (W)"
-        print(f"Menggunakan akun: {CLR_GREEN}{best_acc.get('name', acc_id)} [{acc_id}]{CLR_RESET} ({best_acc.get('email', '-')}) [Gemini: {g5_display}]\n")
+        print(f"Using account: {CLR_GREEN}{best_acc.get('name', acc_id)} [{acc_id}]{CLR_RESET} ({best_acc.get('email', '-')}) [Gemini: {g5_display}]\n")
 
     # Check for worktree flag (-w or --worktree)
     wt_branch = None
@@ -795,29 +823,47 @@ def cmd_run(args):
             subprocess.run(cmd)
             return
         else:
-            print("Error: Perintah git-wt tidak ditemukan.")
+            print("Error: git-wt command not found.")
             return
 
     acc = next((a for a in cfg.get("accounts", []) if a["id"] == acc_id), None)
     if not acc:
-        print(f"Akun '{acc_id}' tidak ditemukan di daftar akun.")
+        print(f"Account '{acc_id}' not found in account list.")
         return
 
+    # Full permission bypass is the default for run / agy-smart; pass --safe or
+    # --no-bypass (or --sandbox) to keep interactive permission prompts.
+    opt_out = False
+    filtered_args = []
+    for arg in extra_args:
+        if arg in ("--safe", "--no-bypass"):
+            opt_out = True
+        elif arg == "--sandbox":
+            opt_out = True
+            filtered_args.append(arg)
+        elif arg == "--auto":
+            continue
+        else:
+            filtered_args.append(arg)
+
+    if not opt_out and "--dangerously-skip-permissions" not in filtered_args:
+        filtered_args.insert(0, "--dangerously-skip-permissions")
+
     if acc.get("type") == "default":
-        cmd = ["agy"] + extra_args
+        cmd = ["agy"] + filtered_args
     else:
         profile_dir = PROFILES_DIR / acc_id
         if not profile_dir.exists():
-            print(f"Direktori profil '{profile_dir}' tidak ditemukan.")
+            print(f"Profile directory '{profile_dir}' not found.")
             return
-        cmd = get_profile_env_cmd(profile_dir) + extra_args
+        cmd = get_profile_env_cmd(profile_dir) + filtered_args
 
     subprocess.run(cmd)
 
 def cmd_rename(args):
     if len(args) < 2:
-        print("Penggunaan: agy-accounts rename <id> <nama_baru>")
-        print("Contoh:     agy-accounts rename acc3 'Akun Pro Kerja'")
+        print("Usage:   agy-accounts rename <id> <new_name>")
+        print("Example: agy-accounts rename acc3 'Work Pro'")
         return
     acc_id = args[0]
     new_name = " ".join(args[1:]).strip()
@@ -825,43 +871,43 @@ def cmd_rename(args):
     cfg = load_config()
     acc = next((a for a in cfg.get("accounts", []) if a["id"] == acc_id), None)
     if not acc:
-        print(f"Akun '{acc_id}' tidak ditemukan di daftar akun.")
+        print(f"Account '{acc_id}' not found in account list.")
         return
 
     old_name = acc.get("name", acc_id)
     acc["name"] = new_name
     save_config(cfg)
-    print(f"Label akun '{acc_id}' berhasil diubah: '{old_name}' -> '{new_name}'.")
+    print(f"Updated label for '{acc_id}': '{old_name}' -> '{new_name}'.")
 
 def cmd_default(args):
     cfg = load_config()
     if len(args) < 1:
-        print(f"Akun default saat ini: '{cfg.get('default', 'main')}'")
-        print("Penggunaan: agy-accounts default <id>")
+        print(f"Current default account: '{cfg.get('default', 'main')}'")
+        print("Usage: agy-accounts default <id>")
         return
     acc_id = args[0]
     acc = next((a for a in cfg.get("accounts", []) if a["id"] == acc_id), None)
     if not acc:
-        print(f"Akun '{acc_id}' tidak ditemukan di daftar akun.")
+        print(f"Account '{acc_id}' not found in account list.")
         return
 
     cfg["default"] = acc_id
     save_config(cfg)
-    print(f"Akun default berhasil diubah ke '{acc_id}' ({acc.get('name', acc_id)}).")
+    print(f"Default account set to '{acc_id}' ({acc.get('name', acc_id)}).")
 
 def cmd_remove(args):
     if len(args) < 1:
-        print("Penggunaan: agy-accounts remove <id>")
+        print("Usage: agy-accounts remove <id>")
         return
     acc_id = args[0]
     if acc_id == "main":
-        print("Akun 'main' (default OS) tidak dapat dihapus.")
+        print("Account 'main' (OS default) cannot be removed.")
         return
 
     cfg = load_config()
     accounts = [a for a in cfg.get("accounts", []) if a["id"] != acc_id]
     if len(accounts) == len(cfg.get("accounts", [])):
-        print(f"Akun '{acc_id}' tidak ditemukan.")
+        print(f"Account '{acc_id}' not found.")
         return
 
     cfg["accounts"] = accounts
@@ -872,7 +918,7 @@ def cmd_remove(args):
         import shutil
         shutil.rmtree(profile_dir, ignore_errors=True)
 
-    print(f"Akun '{acc_id}' berhasil dihapus.")
+    print(f"Account '{acc_id}' removed.")
 
 def main():
     prog_name = Path(sys.argv[0]).name
@@ -904,25 +950,25 @@ def main():
     elif sub in ("remove", "rm", "delete"):
         cmd_remove(args)
     elif sub in ("help", "--help", "-h"):
-        print("agy-accounts: Multi-account manager & quota monitor untuk Antigravity CLI")
-        print("\nPerintah:")
-        print("  agy-accounts monitor [--table|--short|--json]  Cek kuota & refresh time semua akun")
-        print("  agy-accounts run <id|auto> [-w br]             Jalankan agy (opsional: -w <branch> untuk worktree)")
-        print("  agy-accounts list                              Tampilkan daftar akun terdaftar")
-        print("  agy-accounts add <id> [nama]                   Daftarkan & login akun Google baru")
-        print("  agy-accounts rename <id> <nama_baru>           Ubah nama/label akun terdaftar")
-        print("  agy-accounts default <id>                      Tetapkan akun default")
-        print("  agy-accounts remove <id>                       Hapus profil akun")
+        print("agy-accounts: Multi-account manager & quota monitor for Antigravity CLI")
+        print("\nCommands:")
+        print("  agy-accounts monitor [--table|--short|--json]  Check quota & refresh times for all accounts")
+        print("  agy-accounts run <id|auto> [-w br] [--safe]    Launch agy (full bypass by default; --safe to prompt)")
+        print("  agy-accounts list                              Show registered accounts")
+        print("  agy-accounts add <id> [name]                   Register & sign in a new Google account")
+        print("  agy-accounts rename <id> <new_name>            Update an account label")
+        print("  agy-accounts default <id>                      Set the default account")
+        print("  agy-accounts remove <id>                       Remove an account profile")
         print("\nShortcuts:")
-        print("  agy-monitor [--table|--short|--json]           Shortcut ke monitor")
-        print("  agy-smart [opsi...]                            Langsung jalankan agy dengan akun paling optimal")
-        print("  agy-wt [-a <id>] <branch>                      Buka worktree & jalankan agy (seperti claude -w)")
+        print("  agy-monitor [--table|--short|--json]           Shortcut to monitor")
+        print("  agy-smart [--safe] [options...]                Launch agy using the account with most headroom (full bypass by default)")
+        print("  agy-wt [-a <id>] <branch>                      Open a worktree & launch agy (like claude -w)")
     else:
         # Default pass-through to monitor if flags passed
         if sub.startswith("-"):
             cmd_monitor([sub] + args)
         else:
-            print(f"Perintah '{sub}' tidak dikenal. Jalankan 'agy-accounts help'.")
+            print(f"Unknown command '{sub}'. Run 'agy-accounts help'.")
 
 if __name__ == "__main__":
     main()

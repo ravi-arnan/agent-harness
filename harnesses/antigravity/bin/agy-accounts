@@ -5,7 +5,9 @@ agy-accounts: Legal, secure multi-account manager & quota monitor for Google Ant
 
 import sys
 import os
+import pwd
 import json
+import sqlite3
 import subprocess
 import re
 import shutil
@@ -14,7 +16,17 @@ from datetime import datetime, timezone
 import concurrent.futures
 from pathlib import Path
 
-CONFIG_DIR = Path.home() / ".config" / "agy-accounts"
+def get_real_home() -> Path:
+    """Return the user's primary HOME even when invoked inside an isolated profile."""
+    home = Path.home()
+    parts = home.parts
+    for i in range(len(parts) - 2):
+        if parts[i:i + 3] == (".config", "agy-accounts", "profiles"):
+            return Path(*parts[:i]) if i > 0 else Path(pwd.getpwuid(os.getuid()).pw_dir)
+    return home
+
+REAL_HOME = get_real_home()
+CONFIG_DIR = REAL_HOME / ".config" / "agy-accounts"
 CONFIG_FILE = CONFIG_DIR / "accounts.json"
 PROFILES_DIR = CONFIG_DIR / "profiles"
 
@@ -111,7 +123,7 @@ def _ensure_symlink(src: Path, dst: Path, replace_empty_file: bool = False):
     dst.symlink_to(src)
 
 def sync_profile_customizations(profile_dir: Path):
-    real_home = Path.home()
+    real_home = REAL_HOME
     home_dir = profile_dir / "home"
     cfg_dir = profile_dir / "config"
 
@@ -124,10 +136,29 @@ def sync_profile_customizations(profile_dir: Path):
     for name in ("skills", "statusline.sh", "statusline.py"):
         _ensure_symlink(real_gem / name, prof_gem / name)
 
+    # Share Antigravity CLI conversation history & /resume state across accounts
+    real_cli = real_gem / "antigravity-cli"
+    prof_cli = prof_gem / "antigravity-cli"
+    shared_cli_items = (
+        "annotations",
+        "brain",
+        "conversations",
+        "conversation_summaries.db",
+        "history.jsonl",
+        "implicit",
+        "jetbox_summaries_proto.pb",
+        "knowledge",
+        "presence",
+        "scratch",
+    )
+    for name in shared_cli_items:
+        _ensure_symlink(real_cli / name, prof_cli / name)
+
     # Share SSH, gitconfig, and gh CLI auth so git/ssh/gh work inside isolated HOME
     _ensure_symlink(real_home / ".ssh", home_dir / ".ssh")
     _ensure_symlink(real_home / ".gitconfig", home_dir / ".gitconfig")
     _ensure_symlink(real_home / ".config" / "gh", cfg_dir / "gh")
+    _ensure_symlink(real_home / ".config" / "gh", home_dir / ".config" / "gh")
 
     # Sync preferences and permission policy from primary antigravity-cli/settings.json
     real_settings_path = real_gem / "antigravity-cli" / "settings.json"
@@ -695,6 +726,8 @@ def cmd_add(args):
     keyrings_dir.mkdir(parents=True, exist_ok=True)
 
     passphrase = get_profile_passphrase(profile_dir)
+    # Pre-link shared config, gh auth, and conversation history before first launch
+    sync_profile_customizations(profile_dir)
 
     print(f"\nStarting official authentication flow for profile '{acc_id}'...")
     print("Your browser will open automatically with the Google Sign-In page.")
@@ -920,6 +953,196 @@ def cmd_remove(args):
 
     print(f"Account '{acc_id}' removed.")
 
+def _profile_active_agy_pids(profile_home: Path) -> list[int]:
+    """Return PIDs of running agy processes whose HOME matches profile_home."""
+    target = f"HOME={profile_home}".encode()
+    pids = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            comm = (entry / "comm").read_text(encoding="utf-8", errors="ignore").strip()
+            if comm != "agy":
+                continue
+            env_bytes = (entry / "environ").read_bytes()
+            if target in env_bytes.split(b"\x00"):
+                pids.append(int(entry.name))
+        except Exception:
+            continue
+    return pids
+
+def _merge_history_jsonl(src_file: Path, dst_file: Path):
+    if not src_file.exists() or src_file.is_symlink():
+        return 0
+    seen = set()
+    existing_lines = []
+    if dst_file.exists():
+        for line in dst_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if not line.strip():
+                continue
+            existing_lines.append(line)
+            try:
+                obj = json.loads(line)
+                seen.add((obj.get("timestamp"), obj.get("conversationId"), obj.get("display")))
+            except Exception:
+                seen.add(line)
+
+    added = []
+    for line in src_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+            key = (obj.get("timestamp"), obj.get("conversationId"), obj.get("display"))
+        except Exception:
+            key = line
+        if key not in seen:
+            seen.add(key)
+            added.append(line)
+
+    if added:
+        merged = existing_lines + added
+        # Keep chronological order when timestamps are present
+        def _ts(raw: str) -> int:
+            try:
+                return int(json.loads(raw).get("timestamp", 0))
+            except Exception:
+                return 0
+        merged.sort(key=_ts)
+        dst_file.write_text("\n".join(merged) + "\n", encoding="utf-8")
+    return len(added)
+
+def _merge_summaries_db(src_db: Path, dst_db: Path) -> int:
+    if not src_db.exists() or src_db.is_symlink() or not dst_db.exists():
+        return 0
+    # Snapshot src_db via sqlite3.backup so any pending WAL frames are folded cleanly
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        snap = Path(td) / "prof_snap.db"
+        scon = sqlite3.connect(str(src_db), timeout=15)
+        dcon = sqlite3.connect(str(snap))
+        scon.backup(dcon)
+        scon.close()
+        dcon.close()
+
+        con = sqlite3.connect(str(dst_db), timeout=15)
+        con.execute("ATTACH DATABASE ? AS prof", (str(snap),))
+        existing_ids = {r[0] for r in con.execute("SELECT conversation_id FROM main.conversation_summaries")}
+        prof_ids = [r[0] for r in con.execute("SELECT conversation_id FROM prof.conversation_summaries")]
+        new_ids = [cid for cid in prof_ids if cid not in existing_ids]
+
+        if new_ids:
+            con.execute("INSERT OR IGNORE INTO main.conversation_summaries SELECT * FROM prof.conversation_summaries")
+            for cid in new_ids:
+                con.execute(
+                    """
+                    INSERT INTO main.conversations_fts(
+                        conversation_id, chunk_index, chunk_first_step, chunk_last_step,
+                        last_modified_time, step_count, last_step_created_at, archived,
+                        user_step_byte_offsets, agent_step_byte_offsets,
+                        title, workspace, project, user_body, agent_body
+                    )
+                    SELECT
+                        conversation_id, chunk_index, chunk_first_step, chunk_last_step,
+                        last_modified_time, step_count, last_step_created_at, archived,
+                        user_step_byte_offsets, agent_step_byte_offsets,
+                        title, workspace, project, user_body, agent_body
+                    FROM prof.conversations_fts WHERE conversation_id = ?
+                    """,
+                    (cid,),
+                )
+            con.execute("INSERT OR IGNORE INTO main.conversation_parents SELECT * FROM prof.conversation_parents")
+            con.commit()
+        con.execute("DETACH DATABASE prof")
+        con.close()
+        return len(new_ids)
+
+def _merge_profile_history(profile_dir: Path) -> bool:
+    home_dir = profile_dir / "home"
+    pids = _profile_active_agy_pids(home_dir)
+    if pids:
+        print(f"Cannot sync history for '{profile_dir.name}': agy is still running on this profile (PIDs: {', '.join(map(str, pids))}). Exit those sessions first.")
+        return False
+
+    real_cli = REAL_HOME / ".gemini" / "antigravity-cli"
+    prof_cli = home_dir / ".gemini" / "antigravity-cli"
+    if not real_cli.exists() or not prof_cli.exists():
+        sync_profile_customizations(profile_dir)
+        return True
+
+    backup_dir = profile_dir / f"backup-cli-history-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+    merged_convs = _merge_summaries_db(prof_cli / "conversation_summaries.db", real_cli / "conversation_summaries.db")
+    merged_hist = _merge_history_jsonl(prof_cli / "history.jsonl", real_cli / "history.jsonl")
+
+    # Copy missing conversation DBs (folding WAL first) and per-conversation directories
+    src_convs = prof_cli / "conversations"
+    dst_convs = real_cli / "conversations"
+    if src_convs.exists() and not src_convs.is_symlink():
+        dst_convs.mkdir(parents=True, exist_ok=True)
+        for db_file in src_convs.glob("*.db"):
+            target_db = dst_convs / db_file.name
+            if not target_db.exists():
+                scon = sqlite3.connect(str(db_file), timeout=15)
+                dcon = sqlite3.connect(str(target_db))
+                scon.backup(dcon)
+                scon.close()
+                dcon.close()
+                target_db.chmod(0o600)
+
+    for folder in ("annotations", "brain", "implicit", "knowledge", "scratch"):
+        src_dir = prof_cli / folder
+        dst_dir = real_cli / folder
+        if src_dir.exists() and not src_dir.is_symlink():
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            for item in src_dir.iterdir():
+                target = dst_dir / item.name
+                if not target.exists():
+                    if item.is_dir():
+                        shutil.copytree(item, target)
+                    else:
+                        shutil.copy2(item, target)
+
+    # Move unlinked profile copies into backup_dir before creating symlinks
+    move_items = (
+        "annotations",
+        "brain",
+        "conversations",
+        "conversation_summaries.db",
+        "conversation_summaries.db-shm",
+        "conversation_summaries.db-wal",
+        "history.jsonl",
+        "implicit",
+        "jetbox_summaries_proto.pb",
+        "knowledge",
+        "presence",
+        "scratch",
+    )
+    for name in move_items:
+        p = prof_cli / name
+        if p.exists() and not p.is_symlink():
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(p), str(backup_dir / name))
+
+    sync_profile_customizations(profile_dir)
+    print(f"Synced '{profile_dir.name}' into primary history (+{merged_convs} conversations, +{merged_hist} prompt entries).")
+    if backup_dir.exists():
+        print(f"Backup saved at: {backup_dir}")
+    return True
+
+def cmd_sync_history(args):
+    cfg = load_config()
+    accounts = [a for a in cfg.get("accounts", []) if a.get("type", "profile") != "default"]
+    if args:
+        target_ids = set(args)
+        accounts = [a for a in accounts if a["id"] in target_ids]
+        if not accounts:
+            print(f"No matching profile account found for: {', '.join(args)}")
+            return
+    for acc in accounts:
+        pdir = PROFILES_DIR / acc["id"]
+        if pdir.exists():
+            _merge_profile_history(pdir)
+
 def main():
     prog_name = Path(sys.argv[0]).name
     if prog_name in ("agy-smart", "agy-smart-run"):
@@ -949,6 +1172,8 @@ def main():
         cmd_run(args)
     elif sub in ("remove", "rm", "delete"):
         cmd_remove(args)
+    elif sub in ("sync-history", "merge-history"):
+        cmd_sync_history(args)
     elif sub in ("help", "--help", "-h"):
         print("agy-accounts: Multi-account manager & quota monitor for Antigravity CLI")
         print("\nCommands:")
@@ -958,6 +1183,7 @@ def main():
         print("  agy-accounts add <id> [name]                   Register & sign in a new Google account")
         print("  agy-accounts rename <id> <new_name>            Update an account label")
         print("  agy-accounts default <id>                      Set the default account")
+        print("  agy-accounts sync-history [id]                 Merge & link profile conversation history with main")
         print("  agy-accounts remove <id>                       Remove an account profile")
         print("\nShortcuts:")
         print("  agy-monitor [--table|--short|--json]           Shortcut to monitor")

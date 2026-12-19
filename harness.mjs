@@ -167,7 +167,15 @@ function readEnv() {
     }
   }
   // Real environment wins, so a one-off override needs no file edit.
-  for (const key of ['N8N_URL', 'SUPABASE_PROJECT_REF', 'GIT_NAME', 'GIT_EMAIL', 'OFFICE_MODEL']) {
+  for (const key of [
+    'N8N_URL',
+    'SUPABASE_PROJECT_REF',
+    'GIT_NAME',
+    'GIT_EMAIL',
+    'OFFICE_MODEL',
+    'ROBLOX_OPEN_CLOUD_API_KEY',
+    'ROBLOX_API_KEY',
+  ]) {
     if (process.env[key]) env[key] = process.env[key];
   }
   return env;
@@ -192,11 +200,14 @@ function writeEnvFile(values) {
 function tokens(env) {
   return {
     KIT,
+    HOME,
     N8N_URL: env.N8N_URL ?? '',
     SUPABASE_PROJECT_REF: env.SUPABASE_PROJECT_REF ?? '',
     GIT_NAME: env.GIT_NAME ?? '',
     GIT_EMAIL: env.GIT_EMAIL ?? '',
     OFFICE_MODEL: env.OFFICE_MODEL ?? '',
+    ROBLOX_OPEN_CLOUD_API_KEY: env.ROBLOX_OPEN_CLOUD_API_KEY ?? '',
+    ROBLOX_API_KEY: env.ROBLOX_API_KEY ?? '',
   };
 }
 

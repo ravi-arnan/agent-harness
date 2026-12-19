@@ -17,11 +17,6 @@
       "type": "http",
       "url": "https://docs.mcp.cloudflare.com/mcp",
       "description": "Cloudflare documentation search"
-    },
-    "sequential-thinking": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-sequential-thinking"],
-      "description": "Chain-of-thought reasoning"
     }
   }
 }

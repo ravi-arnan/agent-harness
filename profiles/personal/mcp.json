@@ -11,6 +11,11 @@
   // supabase used --project-ref=YOUR_PROJECT_REF.
   // Re-add any of them one at a time, verified with `agy mcp list`.
   "mcpServers": {
+    "cloudflare": {
+      "type": "http",
+      "url": "https://mcp.cloudflare.com/mcp",
+      "description": "Cloudflare API MCP server"
+    },
     "cloudflare-observability": {
       "type": "http",
       "url": "https://observability.mcp.cloudflare.com/mcp",
@@ -39,7 +44,8 @@
     "magic": {
       "command": "npx",
       "args": ["-y", "@magicuidesign/mcp@latest"],
-      "description": "Magic UI components"
+      "disabled": true,
+      "description": "Magic UI components. Enable on demand with `agy mcp enable magic`."
     },
     "laraplugins": {
       "type": "http",
@@ -49,7 +55,8 @@
     "playwright": {
       "command": "npx",
       "args": ["-y", "@playwright/mcp", "--browser", "chrome"],
-      "description": "Browser automation. Heavy on this laptop, enable only when needed."
+      "disabled": true,
+      "description": "Browser automation. Heavy on RAM, enable on demand with `agy mcp enable playwright`."
     },
     "lightpanda": {
       "command": "lightpanda",
@@ -59,7 +66,8 @@
     "openscreen": {
       "command": "openscreen",
       "args": ["mcp"],
-      "description": "OpenScreen screen recording and automated video editing"
+      "disabled": true,
+      "description": "OpenScreen screen recording and automated video editing. Heavy (Electron), enable on demand with `agy mcp enable openscreen`."
     },
     // Multi-agent orchestration over a local daemon. Harmless when the daemon
     // is not running, but useless then too.
@@ -71,7 +79,21 @@
     "blender": {
       "command": "uvx",
       "args": ["mcp-for-blender"],
-      "disabled": false
+      "disabled": true,
+      "description": "Blender MCP. Enable on demand with `agy mcp enable blender`."
+    },
+    "roblox-mcp": {
+      "command": "node",
+      "args": ["{{KIT}}/../Projects/roblox-mcp/packages/robloxstudio-mcp/dist/index.js"],
+      "env": {
+        "ROBLOX_STUDIO_HOST": "127.0.0.1",
+        "ROBLOX_CREATOR_USER_ID": "1028488562",
+        "ROBLOX_OPEN_CLOUD_API_KEY": "{{ROBLOX_OPEN_CLOUD_API_KEY}}",
+        "ROBLOX_API_KEY": "{{ROBLOX_API_KEY}}",
+        "MCP_PLUGINS_DIR": "{{HOME}}/.var/app/org.vinegarhq.Vinegar/data/vinegar/prefixes/studio/drive_c/users/ravi/AppData/Local/Roblox/Plugins"
+      },
+      "disabled": true,
+      "description": "Roblox Studio live runtime debugging, playtest automation, and place editing. Enable on demand with `agy mcp enable roblox-mcp`."
     }
   }
 }

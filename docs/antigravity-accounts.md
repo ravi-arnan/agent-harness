@@ -116,3 +116,34 @@ Configuration is stored in `~/.config/agy-accounts/accounts.json` (`0600` permis
 }
 ```
 Whenever `agy-monitor` runs, account tiers and emails are automatically synced if the Google backend reports a change.
+
+---
+
+## 4. Usage Tracker (`agy-usage`)
+
+Tracks monthly token usage, sessions, messages, cache reads, streaks, longest active session, and estimated API cost in the terminal or via a local dark-mode web dashboard (inspired by Claude Code Manager).
+
+```bash
+# Terminal dashboard (default: agy, last 30 days)
+agy-usage
+
+# Filter range or specific month
+agy-usage --range 7d
+agy-usage --range all
+agy-usage --month 2026-12
+
+# Switch source (agy, opencode, claude, all)
+agy-usage --source all
+
+# Interactive dark-mode web UI (local 127.0.0.1 server)
+agy-usage --web
+
+# Export self-contained HTML or JSON
+agy-usage --html ~/usage.html
+agy-usage --json
+```
+
+Notes:
+- Dollar cost is an API-equivalent estimate (`If billed via API`).
+- Incremental cache is stored in `~/.cache/agy-usage/`. Pass `--no-cache` to force a full rescan.
+- Pre-Oct 2026 Antigravity transcripts did not store token counts; OpenCode databases and `~/.claude/stats-cache.json` are read in read-only mode when selected.

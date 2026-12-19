@@ -65,6 +65,7 @@ Symlinked, so the machine always reflects the kit:
 | `~/.local/bin/agy-accounts` | `harnesses/antigravity/bin/agy-accounts` |
 | `~/.local/bin/agy-monitor` | `harnesses/antigravity/bin/agy-accounts` |
 | `~/.local/bin/agy-smart` | `harnesses/antigravity/bin/agy-accounts` |
+| `~/.local/bin/agy-usage` | `harnesses/antigravity/bin/agy-usage` |
 | `~/.local/bin/agy-wt` | `harnesses/antigravity/bin/agy-wt` |
 
 Generated, because they differ per machine:

@@ -1,0 +1,2170 @@
+#!/usr/bin/env python3
+"""
+agy-usage: Token, session, and monthly usage tracker for Antigravity CLI,
+with optional OpenCode and Claude Code views.
+
+Stdlib-only. Supports ANSI terminal dashboard, self-contained HTML export,
+local web UI (--web), and JSON output (--json).
+"""
+
+import argparse
+import datetime
+import html
+import http.server
+import json
+import math
+import os
+import pwd
+import shutil
+import sqlite3
+import sys
+import webbrowser
+from collections import Counter, defaultdict
+from pathlib import Path
+
+CACHE_VERSION = 1
+IDLE_GAP_CAP_SECONDS = 15 * 60
+LOCAL_TZ = datetime.datetime.now().astimezone().tzinfo
+
+# API-equivalent rate estimates in USD per 1M tokens:
+# (input, output, cache_read, cache_write)
+RATE_CARD = [
+    ("free", (0.0, 0.0, 0.0, 0.0)),
+    ("claude-opus", (15.00, 75.00, 1.50, 18.75)),
+    ("claude-fable", (15.00, 75.00, 1.50, 18.75)),
+    ("claude-sonnet", (3.00, 15.00, 0.30, 3.75)),
+    ("claude-haiku", (0.80, 4.00, 0.08, 1.00)),
+    ("flash-lite", (0.10, 0.40, 0.025, 0.0)),
+    ("flash", (0.30, 2.50, 0.075, 0.0)),
+    ("deepseek", (0.27, 1.10, 0.07, 0.0)),
+    ("gemini", (1.25, 10.00, 0.3125, 0.0)),
+]
+DEFAULT_RATE = (1.25, 10.00, 0.3125, 0.0)
+
+
+def get_real_home() -> Path:
+    """Return the user's primary HOME even when invoked inside an isolated profile."""
+    home = Path.home()
+    parts = home.parts
+    for i in range(len(parts) - 2):
+        if parts[i : i + 3] == (".config", "agy-accounts", "profiles"):
+            return Path(*parts[:i]) if i > 0 else Path(pwd.getpwuid(os.getuid()).pw_dir)
+    return home
+
+
+REAL_HOME = get_real_home()
+CACHE_DIR = REAL_HOME / ".cache" / "agy-usage"
+
+
+def lookup_rate(model_name: str):
+    key = (model_name or "unknown").lower()
+    for prefix, rate in RATE_CARD:
+        if prefix in key:
+            return rate
+    return DEFAULT_RATE
+
+
+def estimate_cost(model_name: str, inp: int, out: int, cache_read: int, cache_write: int = 0) -> float:
+    r_in, r_out, r_cr, r_cw = lookup_rate(model_name)
+    return (
+        inp * r_in
+        + out * r_out
+        + cache_read * r_cr
+        + cache_write * r_cw
+    ) / 1_000_000.0
+
+
+def fmt_tokens(n: float) -> str:
+    n = float(n or 0)
+    if n >= 1_000_000_000:
+        v = n / 1_000_000_000
+        return f"{v:.1f}B" if v < 10 else f"{v:.0f}B"
+    if n >= 1_000_000:
+        v = n / 1_000_000
+        if v >= 100:
+            return f"{v:.0f}M"
+        if v >= 10:
+            return f"{v:.1f}M"
+        return f"{v:.1f}M" if abs(v - round(v)) >= 0.05 else f"{int(round(v))}M"
+    if n >= 1_000:
+        v = n / 1_000
+        return f"{v:.0f}k" if v >= 10 else f"{v:.1f}k"
+    return str(int(round(n)))
+
+
+def fmt_duration(seconds: float) -> str:
+    s = int(max(0, round(seconds or 0)))
+    if s >= 3600:
+        h = s // 3600
+        m = (s % 3600) // 60
+        return f"{h}h {m}m"
+    if s >= 60:
+        return f"{s // 60}m"
+    return f"{s}s"
+
+
+def fmt_usd(val: float) -> str:
+    if val >= 1000:
+        return f"${val:,.2f}"
+    return f"${val:.2f}"
+
+
+def parse_iso_to_local(raw: str):
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        s = raw.strip()
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt.astimezone(LOCAL_TZ)
+    except Exception:
+        return None
+
+
+def file_sig(path: Path) -> str:
+    try:
+        st = path.stat()
+        return f"{st.st_mtime_ns}:{st.st_size}"
+    except OSError:
+        return ""
+
+
+def load_json_cache(path: Path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("version") == CACHE_VERSION:
+            return data
+    except Exception:
+        pass
+    return None
+
+
+def save_json_cache(path: Path, data: dict):
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+        tmp.replace(path)
+    except Exception:
+        pass
+
+
+def _new_bucket():
+    return {
+        "input": 0,
+        "output": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "messages": 0,
+        "steps": 0,
+        "sessions": [],
+        "models": {},
+        "cost": 0.0,
+    }
+
+
+def _add_model_stats(target_models: dict, model: str, inp: int, out: int, cr: int, cw: int, steps: int, cost: float):
+    m = target_models.get(model)
+    if m is None:
+        m = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "steps": 0, "cost": 0.0}
+        target_models[model] = m
+    m["input"] += inp
+    m["output"] += out
+    m["cache_read"] += cr
+    m["cache_write"] += cw
+    m["steps"] += steps
+    m["cost"] += cost
+
+
+# ---------------------------------------------------------------------------
+# Source 1: Antigravity CLI (transcript.jsonl)
+# ---------------------------------------------------------------------------
+
+def _parse_agy_transcript(path: Path, session_id: str) -> dict:
+    days = {}
+    ts_list = []
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                if '"PLANNER_RESPONSE"' not in line and '"USER_INPUT"' not in line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except Exception:
+                    continue
+                dt = parse_iso_to_local(obj.get("created_at"))
+                if dt is None:
+                    continue
+                ts_list.append(dt.timestamp())
+                day = dt.strftime("%Y-%m-%d")
+                b = days.get(day)
+                if b is None:
+                    b = {
+                        "input": 0,
+                        "output": 0,
+                        "cache_read": 0,
+                        "cache_write": 0,
+                        "messages": 0,
+                        "steps": 0,
+                        "models": {},
+                        "cost": 0.0,
+                    }
+                    days[day] = b
+                t = obj.get("type")
+                if t == "USER_INPUT":
+                    b["messages"] += 1
+                elif t == "PLANNER_RESPONSE":
+                    inp = int(obj.get("input_tokens") or 0)
+                    out = int(obj.get("output_tokens") or 0)
+                    cr = int(obj.get("cache_read_tokens") or 0)
+                    if inp or out or cr:
+                        model = obj.get("model") or "unknown"
+                        cost = estimate_cost(model, inp, out, cr, 0)
+                        b["input"] += inp
+                        b["output"] += out
+                        b["cache_read"] += cr
+                        b["steps"] += 1
+                        b["cost"] += cost
+                        _add_model_stats(b["models"], model, inp, out, cr, 0, 1, cost)
+    except OSError:
+        return {"days": {}, "duration": 0, "primary_day": ""}
+
+    duration = 0.0
+    primary_day = ""
+    if ts_list:
+        ts_list.sort()
+        primary_day = datetime.datetime.fromtimestamp(ts_list[0], tz=LOCAL_TZ).strftime("%Y-%m-%d")
+        for a, b in zip(ts_list, ts_list[1:]):
+            gap = b - a
+            if 0 < gap <= IDLE_GAP_CAP_SECONDS:
+                duration += gap
+
+    return {"days": days, "duration": round(duration, 1), "primary_day": primary_day}
+
+
+def load_agy_source(use_cache: bool = True) -> dict:
+    brain_roots = [REAL_HOME / ".gemini" / "antigravity-cli" / "brain"]
+    profiles_dir = REAL_HOME / ".config" / "agy-accounts" / "profiles"
+    if profiles_dir.is_dir():
+        for p in sorted(profiles_dir.iterdir()):
+            cand = p / "home" / ".gemini" / "antigravity-cli" / "brain"
+            if cand.is_dir():
+                brain_roots.append(cand)
+
+    cache_path = CACHE_DIR / "agy-cache.json"
+    cached = load_json_cache(cache_path) if use_cache else None
+    sessions_cache = (cached or {}).get("sessions", {})
+    new_sessions_cache = {}
+
+    seen_real = set()
+    dirty = False
+    for root in brain_roots:
+        if not root.is_dir():
+            continue
+        for entry in root.iterdir():
+            tfile = entry / ".system_generated" / "logs" / "transcript.jsonl"
+            if not tfile.is_file():
+                continue
+            try:
+                real = str(tfile.resolve())
+            except OSError:
+                continue
+            if real in seen_real:
+                continue
+            seen_real.add(real)
+            sid = entry.name
+            sig = file_sig(tfile)
+            hit = sessions_cache.get(sid)
+            if hit and hit.get("sig") == sig:
+                new_sessions_cache[sid] = hit
+            else:
+                parsed = _parse_agy_transcript(tfile, sid)
+                new_sessions_cache[sid] = {"sig": sig, **parsed}
+                dirty = True
+
+    if dirty or len(new_sessions_cache) != len(sessions_cache) or not use_cache:
+        save_json_cache(cache_path, {"version": CACHE_VERSION, "sessions": new_sessions_cache})
+
+    days = {}
+    session_meta = {}
+    for sid, info in new_sessions_cache.items():
+        session_meta[sid] = {
+            "duration": info.get("duration", 0.0),
+            "days": list(info.get("days", {}).keys()),
+        }
+        for day, b in info.get("days", {}).items():
+            d = days.get(day)
+            if d is None:
+                d = _new_bucket()
+                days[day] = d
+            d["input"] += b["input"]
+            d["output"] += b["output"]
+            d["cache_read"] += b["cache_read"]
+            d["cache_write"] += b.get("cache_write", 0)
+            d["messages"] += b["messages"]
+            d["steps"] += b["steps"]
+            d["cost"] += b["cost"]
+            d["sessions"].append(sid)
+            for model, ms in b["models"].items():
+                _add_model_stats(
+                    d["models"],
+                    model,
+                    ms["input"],
+                    ms["output"],
+                    ms["cache_read"],
+                    ms.get("cache_write", 0),
+                    ms["steps"],
+                    ms["cost"],
+                )
+
+    return {
+        "source": "agy",
+        "label": "Antigravity CLI",
+        "days": days,
+        "session_meta": session_meta,
+        "notes": "Tokens exclude cache read in main total (shown separately). Pre-Oct 2026 transcripts had no token counts. Dollar cost is an API-equivalent estimate.",
+        "model_usage_override": None,
+        "daily_tokens_include_cache": False,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Source 2: OpenCode (opencode.db + opencode-stable.db)
+# ---------------------------------------------------------------------------
+
+def load_opencode_source(use_cache: bool = True) -> dict:
+    db_dir = REAL_HOME / ".local" / "share" / "opencode"
+    db_paths = [db_dir / "opencode.db", db_dir / "opencode-stable.db"]
+    existing = [p for p in db_paths if p.is_file()]
+    if not existing:
+        return {
+            "source": "opencode",
+            "label": "OpenCode",
+            "days": {},
+            "session_meta": {},
+            "notes": "No OpenCode database found.",
+            "model_usage_override": None,
+            "daily_tokens_include_cache": False,
+        }
+
+    sig_parts = []
+    for p in existing:
+        sig_parts.append(f"{p.name}:{file_sig(p)}:{file_sig(Path(str(p) + '-wal'))}")
+    sig = "|".join(sig_parts)
+
+    cache_path = CACHE_DIR / "opencode-cache.json"
+    if use_cache:
+        cached = load_json_cache(cache_path)
+        if cached and cached.get("sig") == sig:
+            return cached["payload"]
+
+    seen_ids = set()
+    days = {}
+    session_times = defaultdict(list)
+
+    for p in existing:
+        try:
+            conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+            cur = conn.cursor()
+            rows = cur.execute("SELECT id, session_id, time_created, data FROM message").fetchall()
+            conn.close()
+        except Exception:
+            continue
+
+        for mid, sid, t_created, raw in rows:
+            if mid in seen_ids:
+                continue
+            seen_ids.add(mid)
+            try:
+                obj = json.loads(raw) if isinstance(raw, str) else {}
+            except Exception:
+                continue
+            ms_ts = t_created or (obj.get("time") or {}).get("created")
+            if not ms_ts:
+                continue
+            dt = datetime.datetime.fromtimestamp(ms_ts / 1000.0, tz=LOCAL_TZ)
+            day = dt.strftime("%Y-%m-%d")
+            session_times[sid].append(dt.timestamp())
+
+            d = days.get(day)
+            if d is None:
+                d = _new_bucket()
+                days[day] = d
+            if sid not in d["sessions"]:
+                d["sessions"].append(sid)
+
+            role = obj.get("role")
+            if role == "user":
+                d["messages"] += 1
+            elif role == "assistant":
+                tok = obj.get("tokens") or {}
+                inp = int(tok.get("input") or 0)
+                out = int(tok.get("output") or 0) + int(tok.get("reasoning") or 0)
+                cache_obj = tok.get("cache") or {}
+                cr = int(cache_obj.get("read") or 0)
+                cw = int(cache_obj.get("write") or 0)
+                if inp or out or cr or cw:
+                    model = obj.get("modelID") or "unknown"
+                    actual_cost = float(obj.get("cost") or 0.0)
+                    cost = actual_cost if actual_cost > 0 else estimate_cost(model, inp, out, cr, cw)
+                    d["input"] += inp
+                    d["output"] += out
+                    d["cache_read"] += cr
+                    d["cache_write"] += cw
+                    d["steps"] += 1
+                    d["cost"] += cost
+                    _add_model_stats(d["models"], model, inp, out, cr, cw, 1, cost)
+
+    session_meta = {}
+    for sid, ts_list in session_times.items():
+        ts_list.sort()
+        dur = 0.0
+        s_days = set()
+        for t in ts_list:
+            s_days.add(datetime.datetime.fromtimestamp(t, tz=LOCAL_TZ).strftime("%Y-%m-%d"))
+        for a, b in zip(ts_list, ts_list[1:]):
+            gap = b - a
+            if 0 < gap <= IDLE_GAP_CAP_SECONDS:
+                dur += gap
+        session_meta[sid] = {"duration": round(dur, 1), "days": sorted(s_days)}
+
+    payload = {
+        "source": "opencode",
+        "label": "OpenCode",
+        "days": days,
+        "session_meta": session_meta,
+        "notes": "Merged from opencode.db and opencode-stable.db (deduplicated by message ID). Dollar cost uses recorded cost when > 0, else API estimate.",
+        "model_usage_override": None,
+        "daily_tokens_include_cache": False,
+    }
+    save_json_cache(cache_path, {"version": CACHE_VERSION, "sig": sig, "payload": payload})
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# Source 3: Claude Code (stats-cache.json)
+# ---------------------------------------------------------------------------
+
+def load_claude_source(use_cache: bool = True) -> dict:
+    stats_file = REAL_HOME / ".claude" / "stats-cache.json"
+    if not stats_file.is_file():
+        return {
+            "source": "claude",
+            "label": "Claude Code",
+            "days": {},
+            "session_meta": {},
+            "notes": "No ~/.claude/stats-cache.json found.",
+            "model_usage_override": None,
+            "daily_tokens_include_cache": True,
+        }
+
+    try:
+        data = json.loads(stats_file.read_text(encoding="utf-8"))
+    except Exception:
+        return {
+            "source": "claude",
+            "label": "Claude Code",
+            "days": {},
+            "session_meta": {},
+            "notes": "Failed to read ~/.claude/stats-cache.json.",
+            "model_usage_override": None,
+            "daily_tokens_include_cache": True,
+        }
+
+    days = {}
+    for row in data.get("dailyActivity", []):
+        day = row.get("date")
+        if not day:
+            continue
+        d = _new_bucket()
+        d["messages"] = int(row.get("messageCount") or 0)
+        sc = int(row.get("sessionCount") or 0)
+        d["sessions"] = [f"cc-{day}-{i}" for i in range(sc)]
+        days[day] = d
+
+    for row in data.get("dailyModelTokens", []):
+        day = row.get("date")
+        if not day:
+            continue
+        d = days.get(day)
+        if d is None:
+            d = _new_bucket()
+            days[day] = d
+        tbm = row.get("tokensByModel") or {}
+        for model, total_tok in tbm.items():
+            t = int(total_tok or 0)
+            # stats-cache dailyModelTokens stores combined tokens (mostly cache_read)
+            r_in, r_out, r_cr, _ = lookup_rate(model)
+            # Blended conservative rate (~90% cache read, ~10% in/out)
+            cost = (t * (0.9 * r_cr + 0.08 * r_in + 0.02 * r_out)) / 1_000_000.0
+            d["input"] += t
+            d["steps"] += 1
+            d["cost"] += cost
+            _add_model_stats(d["models"], model, t, 0, 0, 0, 1, cost)
+
+    model_override = {}
+    for model, u in (data.get("modelUsage") or {}).items():
+        inp = int(u.get("inputTokens") or 0)
+        out = int(u.get("outputTokens") or 0)
+        cr = int(u.get("cacheReadInputTokens") or 0)
+        cw = int(u.get("cacheCreationInputTokens") or 0)
+        cost = float(u.get("costUSD") or 0.0)
+        if cost <= 0:
+            cost = estimate_cost(model, inp, out, cr, cw)
+        model_override[model] = {
+            "input": inp,
+            "output": out,
+            "cache_read": cr,
+            "cache_write": cw,
+            "steps": 0,
+            "cost": cost,
+        }
+
+    session_meta = {}
+    ls = data.get("longestSession") or {}
+    if ls.get("duration"):
+        # stats-cache stores wall-clock ms duration
+        dur_s = float(ls["duration"]) / 1000.0
+        ts = parse_iso_to_local(ls.get("timestamp"))
+        sday = ts.strftime("%Y-%m-%d") if ts else ""
+        session_meta[ls.get("sessionId", "longest")] = {"duration": dur_s, "days": [sday] if sday else []}
+
+    last_date = data.get("lastComputedDate", "-")
+    return {
+        "source": "claude",
+        "label": "Claude Code",
+        "days": days,
+        "session_meta": session_meta,
+        "notes": f"From ~/.claude/stats-cache.json (last computed {last_date}). Claude daily totals include cache tokens; All-time model table shows exact split.",
+        "model_usage_override": model_override,
+        "daily_tokens_include_cache": True,
+    }
+
+
+def load_all_sources(use_cache: bool = True) -> dict:
+    parts = [load_agy_source(use_cache), load_opencode_source(use_cache), load_claude_source(use_cache)]
+    days = {}
+    session_meta = {}
+    combined_override = {}
+    has_override = False
+    for p in parts:
+        prefix = p["source"]
+        for sid, sm in p["session_meta"].items():
+            session_meta[f"{prefix}:{sid}"] = sm
+        if p.get("model_usage_override"):
+            has_override = True
+            for model, ms in p["model_usage_override"].items():
+                _add_model_stats(
+                    combined_override,
+                    model,
+                    ms["input"],
+                    ms["output"],
+                    ms["cache_read"],
+                    ms.get("cache_write", 0),
+                    ms.get("steps", 0),
+                    ms["cost"],
+                )
+        else:
+            for b in p["days"].values():
+                for model, ms in b["models"].items():
+                    _add_model_stats(
+                        combined_override,
+                        model,
+                        ms["input"],
+                        ms["output"],
+                        ms["cache_read"],
+                        ms.get("cache_write", 0),
+                        ms.get("steps", 0),
+                        ms["cost"],
+                    )
+        for day, b in p["days"].items():
+            d = days.get(day)
+            if d is None:
+                d = _new_bucket()
+                days[day] = d
+            d["input"] += b["input"]
+            d["output"] += b["output"]
+            d["cache_read"] += b["cache_read"]
+            d["cache_write"] += b["cache_write"]
+            d["messages"] += b["messages"]
+            d["steps"] += b["steps"]
+            d["cost"] += b["cost"]
+            d["sessions"].extend([f"{prefix}:{s}" for s in b["sessions"]])
+            for model, ms in b["models"].items():
+                _add_model_stats(
+                    d["models"],
+                    model,
+                    ms["input"],
+                    ms["output"],
+                    ms["cache_read"],
+                    ms["cache_write"],
+                    ms["steps"],
+                    ms["cost"],
+                )
+    return {
+        "source": "all",
+        "label": "All Harnesses",
+        "days": days,
+        "session_meta": session_meta,
+        "notes": "Combined Antigravity CLI + OpenCode + Claude Code. All-time totals use Claude modelUsage for exact input/output/cache split; monthly rows for Claude-active months use dailyModelTokens (cache included).",
+        "model_usage_override": combined_override if has_override else None,
+        "daily_tokens_include_cache": False,
+    }
+
+
+def load_source(name: str, use_cache: bool = True) -> dict:
+    if name == "agy":
+        return load_agy_source(use_cache)
+    if name == "opencode":
+        return load_opencode_source(use_cache)
+    if name == "claude":
+        return load_claude_source(use_cache)
+    if name == "all":
+        return load_all_sources(use_cache)
+    raise ValueError(f"Unknown source: {name}")
+
+
+# ---------------------------------------------------------------------------
+# Aggregation & Metrics
+# ---------------------------------------------------------------------------
+
+def _date_range_bounds(payload: dict, range_key: str, month_filter: str = ""):
+    today = datetime.datetime.now(LOCAL_TZ).date()
+    all_days = sorted(payload["days"].keys())
+    if month_filter:
+        y, m = map(int, month_filter.split("-"))
+        start = datetime.date(y, m, 1)
+        if m == 12:
+            end = datetime.date(y + 1, 1, 1) - datetime.timedelta(days=1)
+        else:
+            end = datetime.date(y, m + 1, 1) - datetime.timedelta(days=1)
+        return start, min(end, today) if (start.year, start.month) == (today.year, today.month) else end
+
+    if range_key == "7d":
+        return today - datetime.timedelta(days=6), today
+    if range_key == "30d":
+        return today - datetime.timedelta(days=29), today
+    if range_key == "all":
+        if not all_days:
+            return today - datetime.timedelta(days=29), today
+        start = datetime.date.fromisoformat(all_days[0])
+        end = max(today, datetime.date.fromisoformat(all_days[-1]))
+        return start, end
+    if range_key.endswith("d") and range_key[:-1].isdigit():
+        n = max(1, int(range_key[:-1]))
+        return today - datetime.timedelta(days=n - 1), today
+    return today - datetime.timedelta(days=29), today
+
+
+def compute_summary(payload: dict, range_key: str = "30d", month_filter: str = "") -> dict:
+    days_map = payload["days"]
+    start, end = _date_range_bounds(payload, range_key, month_filter)
+    total_days = (end - start).days + 1
+
+    inp = out = cr = cw = msgs = steps = 0
+    cost = 0.0
+    sessions_set = set()
+    models_agg = {}
+    active_dates = []
+
+    cur = start
+    while cur <= end:
+        ds = cur.isoformat()
+        b = days_map.get(ds)
+        if b:
+            d_tok = b["input"] + b["output"]
+            d_act = d_tok > 0 or b["cache_read"] > 0 or b["messages"] > 0
+            if d_act:
+                active_dates.append(cur)
+            inp += b["input"]
+            out += b["output"]
+            cr += b["cache_read"]
+            cw += b["cache_write"]
+            msgs += b["messages"]
+            steps += b["steps"]
+            cost += b["cost"]
+            sessions_set.update(b["sessions"])
+            for model, ms in b["models"].items():
+                _add_model_stats(
+                    models_agg,
+                    model,
+                    ms["input"],
+                    ms["output"],
+                    ms["cache_read"],
+                    ms["cache_write"],
+                    ms["steps"],
+                    ms["cost"],
+                )
+        cur += datetime.timedelta(days=1)
+
+    # Claude Code all-time exact model split when available
+    daily_incl_cache = payload.get("daily_tokens_include_cache", False)
+    if range_key == "all" and not month_filter and payload.get("model_usage_override"):
+        models_agg = payload["model_usage_override"]
+        inp = sum(m["input"] for m in models_agg.values())
+        out = sum(m["output"] for m in models_agg.values())
+        cr = sum(m["cache_read"] for m in models_agg.values())
+        cw = sum(m["cache_write"] for m in models_agg.values())
+        cost = sum(m["cost"] for m in models_agg.values())
+        daily_incl_cache = False
+
+    # Current streak ending at end (or end-1)
+    active_set = set(active_dates)
+    streak = 0
+    probe = end
+    if probe not in active_set and (end - datetime.timedelta(days=1)) in active_set:
+        probe = end - datetime.timedelta(days=1)
+    while probe in active_set and probe >= start:
+        streak += 1
+        probe -= datetime.timedelta(days=1)
+
+    # Best consecutive streak within range
+    best = 0
+    run = 0
+    prev = None
+    for d in sorted(active_set):
+        if prev is not None and (d - prev).days == 1:
+            run += 1
+        else:
+            run = 1
+        if run > best:
+            best = run
+        prev = d
+
+    # Longest session active in range
+    longest_s = 0.0
+    start_s, end_s = start.isoformat(), end.isoformat()
+    for sid, sm in payload["session_meta"].items():
+        if any(start_s <= sd <= end_s for sd in sm.get("days", [])):
+            if sm.get("duration", 0.0) > longest_s:
+                longest_s = sm["duration"]
+
+    # Favorite model (prefer known models by step count, fallback to total tokens)
+    models_sorted = sorted(
+        models_agg.items(),
+        key=lambda kv: (kv[1]["input"] + kv[1]["output"], kv[1]["steps"]),
+        reverse=True,
+    )
+    known_models = [kv for kv in models_sorted if kv[0] != "unknown"]
+    favorite = (known_models[0][0] if known_models else (models_sorted[0][0] if models_sorted else "-"))
+
+    # Monthly breakdown (always computed across all dates for easy tracking)
+    monthly = {}
+    for ds, b in sorted(days_map.items()):
+        ym = ds[:7]
+        m = monthly.get(ym)
+        if m is None:
+            m = {
+                "month": ym,
+                "input": 0,
+                "output": 0,
+                "cache_read": 0,
+                "cache_write": 0,
+                "messages": 0,
+                "steps": 0,
+                "sessions": set(),
+                "active_days": 0,
+                "cost": 0.0,
+            }
+            monthly[ym] = m
+        m["input"] += b["input"]
+        m["output"] += b["output"]
+        m["cache_read"] += b["cache_read"]
+        m["cache_write"] += b["cache_write"]
+        m["messages"] += b["messages"]
+        m["steps"] += b["steps"]
+        m["cost"] += b["cost"]
+        m["sessions"].update(b["sessions"])
+        if b["input"] + b["output"] + b["cache_read"] + b["messages"] > 0:
+            m["active_days"] += 1
+
+    monthly_list = []
+    for ym in sorted(monthly.keys(), reverse=True):
+        m = monthly[ym]
+        monthly_list.append({
+            "month": ym,
+            "tokens": m["input"] + m["output"],
+            "input": m["input"],
+            "output": m["output"],
+            "cache_read": m["cache_read"],
+            "cache_write": m["cache_write"],
+            "messages": m["messages"],
+            "steps": m["steps"],
+            "sessions": len(m["sessions"]),
+            "active_days": m["active_days"],
+            "cost": round(m["cost"], 2),
+        })
+
+    return {
+        "source": payload["source"],
+        "label": payload["label"],
+        "range": month_filter or range_key,
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "total_days": total_days,
+        "active_days": len(active_dates),
+        "tokens": inp + out,
+        "input": inp,
+        "output": out,
+        "cache_read": cr,
+        "cache_write": cw,
+        "messages": msgs,
+        "steps": steps,
+        "sessions": len(sessions_set),
+        "streak": streak,
+        "best_streak": best,
+        "longest_seconds": round(longest_s, 1),
+        "favorite_model": favorite,
+        "cost": round(cost, 2),
+        "daily_tokens_include_cache": daily_incl_cache,
+        "notes": payload.get("notes", ""),
+        "models": [
+            {
+                "model": k,
+                "tokens": v["input"] + v["output"],
+                "input": v["input"],
+                "output": v["output"],
+                "cache_read": v["cache_read"],
+                "cache_write": v["cache_write"],
+                "steps": v["steps"],
+                "cost": round(v["cost"], 2),
+            }
+            for k, v in models_sorted
+        ],
+        "monthly": monthly_list,
+    }
+
+
+def _compact_payload_for_web(payload: dict) -> dict:
+    """Trim verbose per-session IDs? Keep session IDs compactly indexed for client filtering."""
+    sid_to_idx = {}
+    days_out = {}
+    for ds, b in sorted(payload["days"].items()):
+        idxs = []
+        for s in b["sessions"]:
+            idx = sid_to_idx.get(s)
+            if idx is None:
+                idx = len(sid_to_idx)
+                sid_to_idx[s] = idx
+            idxs.append(idx)
+        days_out[ds] = {
+            "i": b["input"],
+            "o": b["output"],
+            "cr": b["cache_read"],
+            "cw": b["cache_write"],
+            "m": b["messages"],
+            "st": b["steps"],
+            "c": round(b["cost"], 4),
+            "s": idxs,
+            "md": {
+                k: [v["input"], v["output"], v["cache_read"], v["cache_write"], v["steps"], round(v["cost"], 4)]
+                for k, v in b["models"].items()
+            },
+        }
+    dur_by_idx = {}
+    for s, idx in sid_to_idx.items():
+        sm = payload["session_meta"].get(s)
+        if sm and sm.get("duration", 0) > 0:
+            dur_by_idx[str(idx)] = round(sm["duration"], 1)
+    override = None
+    if payload.get("model_usage_override"):
+        override = {
+            k: [v["input"], v["output"], v["cache_read"], v["cache_write"], v["steps"], round(v["cost"], 4)]
+            for k, v in payload["model_usage_override"].items()
+        }
+    return {
+        "source": payload["source"],
+        "label": payload["label"],
+        "notes": payload.get("notes", ""),
+        "daily_tokens_include_cache": payload.get("daily_tokens_include_cache", False),
+        "days": days_out,
+        "durations": dur_by_idx,
+        "model_override": override,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Terminal Rendering
+# ---------------------------------------------------------------------------
+
+def _use_color() -> bool:
+    return sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
+
+
+def _fg_rgb(r, g, b) -> str:
+    return f"\033[38;2;{r};{g};{b}m"
+
+
+HEAT_COLORS_ANSI = [
+    (56, 62, 70),    # level 0 (empty)
+    (42, 68, 112),   # level 1 (deep blue)
+    (58, 106, 191),  # level 2 (cobalt)
+    (94, 142, 245),  # level 3 (Gemini blue)
+    (155, 135, 245), # level 4 (Gemini violet)
+]
+HEAT_CHARS = [".", "░", "▒", "▓", "█"]
+MONTH_ABBR = ["", "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+
+
+def _bucket_levels(values: list) -> dict:
+    pos = sorted(v for v in values if v > 0)
+    if not pos:
+        return {0: 0}
+    n = len(pos)
+    q1 = pos[max(0, int(n * 0.25) - 1)]
+    q2 = pos[max(0, int(n * 0.50) - 1)]
+    q3 = pos[max(0, int(n * 0.75) - 1)]
+    return {"q1": q1, "q2": q2, "q3": q3}
+
+
+def _value_level(val: float, q: dict) -> int:
+    if val <= 0:
+        return 0
+    if val <= q["q1"]:
+        return 1
+    if val <= q["q2"]:
+        return 2
+    if val <= q["q3"]:
+        return 3
+    return 4
+
+
+def render_terminal_heatmap(days_map: dict, end_date: datetime.date, weeks: int = 17, color: bool = True) -> str:
+    # Align columns Sunday..Saturday ending on end_date's week
+    days_since_sun = (end_date.weekday() + 1) % 7
+    last_col_start = end_date - datetime.timedelta(days=days_since_sun)
+    first_col_start = last_col_start - datetime.timedelta(weeks=weeks - 1)
+
+    vals = []
+    cur = first_col_start
+    end_limit = last_col_start + datetime.timedelta(days=6)
+    while cur <= end_limit:
+        b = days_map.get(cur.isoformat())
+        v = (b["input"] + b["output"]) if b else 0
+        if b and v == 0 and (b["cache_read"] > 0 or b["messages"] > 0):
+            v = b["messages"]
+        vals.append(v)
+        cur += datetime.timedelta(days=1)
+    q = _bucket_levels(vals)
+
+    # Month header row
+    prev_m = None
+    col_width = 2
+    line_chars = [" "] * (weeks * col_width + 4)
+    last_end = -1
+    for w in range(weeks):
+        col_date = first_col_start + datetime.timedelta(days=w * 7)
+        if col_date.month != prev_m:
+            lbl = MONTH_ABBR[col_date.month]
+            pos = w * col_width
+            if pos >= last_end + 1:
+                for i, ch in enumerate(lbl):
+                    if pos + i < len(line_chars):
+                        line_chars[pos + i] = ch
+                last_end = pos + len(lbl)
+            prev_m = col_date.month
+    lines = ["    " + "".join(line_chars).rstrip()]
+
+    reset = "\033[0m" if color else ""
+    day_labels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    for row in range(7):
+        lbl = day_labels[row] if row in (1, 3, 5) else "   "
+        cells = []
+        for w in range(weeks):
+            d = first_col_start + datetime.timedelta(days=w * 7 + row)
+            if d > end_date:
+                cells.append("  ")
+                continue
+            b = days_map.get(d.isoformat())
+            v = (b["input"] + b["output"]) if b else 0
+            if b and v == 0 and (b["cache_read"] > 0 or b["messages"] > 0):
+                v = 1
+            lvl = _value_level(v, q)
+            if color:
+                r, g, bb = HEAT_COLORS_ANSI[lvl]
+                ch = "■" if lvl > 0 else "□"
+                cells.append(f"{_fg_rgb(r, g, bb)}{ch}{reset} ")
+            else:
+                cells.append(f"{HEAT_CHARS[lvl]} ")
+        lines.append(f"{lbl} " + "".join(cells).rstrip())
+    return "\n".join(lines)
+
+
+def print_terminal(summary: dict, payload: dict):
+    color = _use_color()
+    bold = "\033[1m" if color else ""
+    dim = "\033[2m" if color else ""
+    accent = _fg_rgb(138, 180, 248) if color else ""
+    reset = "\033[0m" if color else ""
+
+    term_w = shutil.get_terminal_size((80, 24)).columns
+    weeks = 17 if term_w >= 44 else max(10, (term_w - 6) // 2)
+    end_date = datetime.date.fromisoformat(summary["end"])
+    all_days = sorted(payload["days"].keys())
+    if all_days and summary["range"] == "all":
+        last_active = datetime.date.fromisoformat(all_days[-1])
+        if (end_date - last_active).days > 14:
+            end_date = last_active
+    tz_name = datetime.datetime.now(LOCAL_TZ).tzname() or "local"
+
+    print(f"{bold}USAGE{reset} {dim}| {summary['label']} | {summary['range']} ({summary['start']} to {summary['end']}, {tz_name}){reset}")
+    print()
+    print(render_terminal_heatmap(payload["days"], end_date, weeks=weeks, color=color))
+    print()
+
+    tok_label = "tokens (incl cache)" if summary["daily_tokens_include_cache"] else "tokens (in + out)"
+    c1 = f"{bold}{fmt_tokens(summary['tokens']):<10}{reset} {dim}{tok_label:<20}{reset}"
+    c2 = f"{bold}{summary['sessions']:<10}{reset} {dim}sessions{reset}"
+    c3 = f"{bold}{summary['messages']:<10}{reset} {dim}{'messages':<20}{reset}"
+    c4 = f"{bold}{fmt_tokens(summary['cache_read']):<10}{reset} {dim}cache read{reset}"
+    print(f"  {c1} |  {c2}")
+    print(f"  {c3} |  {c4}")
+    print()
+    print(
+        f"  {dim}Favorite:{reset} {summary['favorite_model']}"
+        f"  {dim}.{reset}  {summary['active_days']}/{summary['total_days']} active"
+        f"  {dim}.{reset}  streak {summary['streak']}d"
+        f"  {dim}.{reset}  best {summary['best_streak']}d"
+        f"  {dim}.{reset}  longest {fmt_duration(summary['longest_seconds'])}"
+    )
+    print()
+    print(f"{bold}COST & MODELS{reset}  {dim}(If billed via API, est.){reset}  {accent}{bold}{fmt_usd(summary['cost'])}{reset}")
+    models = summary["models"][:6]
+    if models:
+        max_m = max(max(m["tokens"], 1) for m in models)
+        for m in models:
+            bar_n = max(1, int(round((m["tokens"] / max_m) * 16))) if m["tokens"] > 0 else 0
+            bar = f"{accent}{'█' * bar_n}{reset}{dim}{'░' * (16 - bar_n)}{reset}"
+            name = m["model"][:28]
+            print(f"  {name:<28} {bar} {fmt_tokens(m['tokens']):>7}  {dim}cache {fmt_tokens(m['cache_read']):>6}{reset}  {fmt_usd(m['cost']):>8}")
+    else:
+        print(f"  {dim}No model token records in this range.{reset}")
+
+    print()
+    print(f"{bold}MONTHLY BREAKDOWN{reset}")
+    print(f"  {'MONTH':<9} {'SESS':>5} {'MSGS':>6} {'INPUT':>8} {'OUTPUT':>8} {'CACHE':>8} {'EST.COST':>9}")
+    print(f"  {'-' * 59}")
+    for m in summary["monthly"][:12]:
+        is_sel = m["month"] == summary["range"]
+        pfx = accent if is_sel else ""
+        sfx = reset if is_sel else ""
+        print(
+            f"  {pfx}{m['month']:<9}{sfx} {m['sessions']:>5} {m['messages']:>6} "
+            f"{fmt_tokens(m['input']):>8} {fmt_tokens(m['output']):>8} "
+            f"{fmt_tokens(m['cache_read']):>8} {fmt_usd(m['cost']):>9}"
+        )
+
+    if summary.get("notes"):
+        print()
+        print(f"{dim}Note: {summary['notes']}{reset}")
+    print(f"{dim}Tip: run `agy-usage --web` for the interactive dark dashboard.{reset}")
+
+
+# ---------------------------------------------------------------------------
+# Self-Contained HTML Dashboard (matches Claude Code Manager aesthetic)
+# ---------------------------------------------------------------------------
+
+HTML_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Usage Dashboard</title>
+<style>
+  :root {
+    --bg: #111418;
+    --panel: #161a1f;
+    --panel-2: #1d2228;
+    --border: #2a3038;
+    --text: #e6eaef;
+    --muted: #8b949e;
+    --accent: #7aa7f8;
+    --accent-violet: #9b87f5;
+    --accent-ring: #b3ccff;
+    --h0: transparent;
+    --h1: #1c2d4a;
+    --h2: #2a4f8f;
+    --h3: #4a7ae8;
+    --h4: #8b7cf6;
+    --blue: #2f81f7;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    min-height: 100vh;
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    background: #121519;
+  }
+  .brand {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .sources {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .src-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--muted);
+    padding: 6px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .src-btn:hover { color: var(--text); background: var(--panel-2); }
+  .src-btn.active {
+    color: var(--text);
+    border-bottom: 2px solid var(--blue);
+    border-radius: 6px 6px 0 0;
+    background: rgba(47, 129, 247, 0.08);
+  }
+  .section {
+    padding: 18px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .sec-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--text);
+    text-transform: uppercase;
+  }
+  .sec-actions { display: flex; align-items: center; gap: 8px; }
+  .icon-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--muted);
+    width: 30px;
+    height: 30px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .icon-btn:hover { color: var(--text); background: var(--panel-2); border-color: var(--border); }
+  .month-select {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 8px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .segmented {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    background: #121519;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 3px;
+    gap: 3px;
+    margin-bottom: 18px;
+  }
+  .seg-btn {
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    padding: 9px 12px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .seg-btn:hover { color: var(--text); }
+  .seg-btn.active {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid #3c444d;
+  }
+  .heatmap-wrap {
+    overflow-x: auto;
+    padding-bottom: 6px;
+  }
+  .heatmap-wrap::-webkit-scrollbar { height: 6px; }
+  .heatmap-wrap::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  .heatmap-months {
+    display: grid;
+    gap: 4px;
+    margin-bottom: 6px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .heatmap-grid {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(7, 1fr);
+    gap: 4px;
+    width: max-content;
+  }
+  .cell {
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.04);
+    background: var(--h0);
+    cursor: pointer;
+    transition: transform 0.08s ease;
+  }
+  .cell.lvl-0 { background: transparent; border-color: #262c34; }
+  .cell.lvl-1 { background: var(--h1); }
+  .cell.lvl-2 { background: var(--h2); }
+  .cell.lvl-3 { background: var(--h3); }
+  .cell.lvl-4 { background: linear-gradient(135deg, #5e8ef5 0%, var(--h4) 100%); }
+  .cell.future { opacity: 0.2; background: transparent; border-color: #262c34; cursor: default; }
+  .cell.today { outline: 2px solid var(--accent-ring); outline-offset: 1px; }
+  .cell.in-range { box-shadow: none; }
+  .cell.out-range { opacity: 0.35; }
+  .cell:not(.future):hover { transform: scale(1.18); z-index: 2; }
+  .kpis {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin-top: 20px;
+    border-top: 1px solid transparent;
+  }
+  .kpi {
+    padding: 14px 16px 14px 4px;
+  }
+  .kpi:nth-child(even) {
+    border-left: 1px solid var(--border);
+    padding-left: 18px;
+  }
+  .kpi:nth-child(1), .kpi:nth-child(2) {
+    border-bottom: 1px solid var(--border);
+  }
+  .kpi-val {
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.15;
+  }
+  .kpi-lbl {
+    font-size: 13px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .meta-line {
+    margin-top: 14px;
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.6;
+  }
+  .meta-line strong { color: var(--text); font-weight: 600; }
+  .cost-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 4px 0 12px;
+  }
+  .cost-label { color: var(--muted); font-size: 14px; }
+  .cost-val {
+    font-size: 24px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .model-list { display: flex; flex-direction: column; gap: 10px; }
+  .model-item { display: flex; flex-direction: column; gap: 4px; }
+  .model-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 13px;
+    gap: 8px;
+  }
+  .model-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .model-nums { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 12px; }
+  .bar-bg { height: 6px; background: #22272e; border-radius: 3px; overflow: hidden; }
+  .bar-fill { height: 100%; background: linear-gradient(90deg, #4285f4 0%, var(--accent-violet) 100%); border-radius: 3px; }
+  .monthly-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .monthly-table th {
+    text-align: right;
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 11px;
+    letter-spacing: 0.05em;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .monthly-table th:first-child, .monthly-table td:first-child { text-align: left; }
+  .monthly-table td {
+    text-align: right;
+    padding: 9px 8px;
+    border-bottom: 1px solid rgba(42, 48, 56, 0.55);
+  }
+  .monthly-row { cursor: pointer; }
+  .monthly-row:hover { background: var(--panel-2); }
+  .monthly-row.selected { background: rgba(122, 167, 248, 0.12); }
+  .monthly-row.selected td:first-child { color: var(--accent); font-weight: 700; }
+  .month-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    height: 92px;
+    margin-bottom: 14px;
+    padding: 8px 4px 0;
+  }
+  .mbar-col {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    height: 100%;
+    justify-content: flex-end;
+    cursor: pointer;
+  }
+  .mbar {
+    width: 100%;
+    max-width: 44px;
+    background: var(--h3);
+    border-radius: 4px 4px 0 0;
+    min-height: 3px;
+    transition: background 0.15s ease;
+  }
+  .mbar-col:hover .mbar, .mbar-col.selected .mbar { background: linear-gradient(180deg, var(--accent-violet) 0%, #4285f4 100%); }
+  .mbar-lbl { font-size: 10px; color: var(--muted); }
+  .mbar-top { font-size: 10px; color: var(--text); font-variant-numeric: tabular-nums; }
+  .footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 20px;
+    font-size: 11px;
+    color: var(--muted);
+    background: #121519;
+    margin-top: auto;
+  }
+  .note {
+    margin-top: 10px;
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .tooltip {
+    position: fixed;
+    pointer-events: none;
+    background: #0d1117;
+    border: 1px solid #3c444d;
+    color: var(--text);
+    padding: 8px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    line-height: 1.45;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    display: none;
+    z-index: 999;
+    font-variant-numeric: tabular-nums;
+  }
+  .tooltip .tt-date { font-weight: 700; color: var(--accent); margin-bottom: 2px; }
+  .count-pill {
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .empty {
+    color: var(--muted);
+    font-size: 13px;
+    padding: 16px 0;
+  }
+  @media (max-width: 520px) {
+    .cell { width: 14px; height: 14px; }
+    .kpi-val { font-size: 23px; }
+    .monthly-table { font-size: 12px; }
+    .monthly-table th:nth-child(4), .monthly-table td:nth-child(4),
+    .monthly-table th:nth-child(5), .monthly-table td:nth-child(5) { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="topbar">
+    <div class="brand" id="brandTitle">AGY USAGE MANAGER</div>
+    <div class="sources" id="sourceTabs"></div>
+  </div>
+
+  <div class="section">
+    <div class="sec-head">
+      <div class="sec-title">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+        <span>Usage</span>
+      </div>
+      <div class="sec-actions">
+        <select class="month-select" id="monthSelect" title="Filter by month"></select>
+        <button class="icon-btn" id="exportBtn" title="Export JSON">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="segmented" id="rangeTabs">
+      <button class="seg-btn" data-range="7d">7 days</button>
+      <button class="seg-btn active" data-range="30d">30 days</button>
+      <button class="seg-btn" data-range="all">All time</button>
+    </div>
+
+    <div class="heatmap-wrap" id="heatmapWrap">
+      <div class="heatmap-months" id="heatmapMonths"></div>
+      <div class="heatmap-grid" id="heatmapGrid"></div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi">
+        <div class="kpi-val" id="kpiTokens">0</div>
+        <div class="kpi-lbl" id="kpiTokensLbl">tokens</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val" id="kpiSessions">0</div>
+        <div class="kpi-lbl">sessions</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val" id="kpiMessages">0</div>
+        <div class="kpi-lbl">messages</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val" id="kpiCache">0</div>
+        <div class="kpi-lbl">cache read</div>
+      </div>
+    </div>
+
+    <div class="meta-line" id="metaLine"></div>
+  </div>
+
+  <div class="section">
+    <div class="sec-head">
+      <div class="sec-title">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+        <span>Cost &amp; Models</span>
+      </div>
+      <span class="count-pill" id="modelCount">0</span>
+    </div>
+    <div class="cost-row">
+      <span class="cost-label">If billed via API (est.)</span>
+      <span class="cost-val" id="costTotal">$0.00</span>
+    </div>
+    <div class="model-list" id="modelList"></div>
+    <div class="note" id="sourceNotes"></div>
+  </div>
+
+  <div class="section">
+    <div class="sec-head">
+      <div class="sec-title">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+        <span>Monthly Breakdown</span>
+      </div>
+      <span class="count-pill" id="monthCount">0 months</span>
+    </div>
+    <div class="month-bars" id="monthBars"></div>
+    <div style="overflow-x:auto">
+      <table class="monthly-table">
+        <thead>
+          <tr>
+            <th>Month</th>
+            <th>Sessions</th>
+            <th>Msgs</th>
+            <th>Input</th>
+            <th>Output</th>
+            <th>Cache</th>
+            <th>Est. Cost</th>
+          </tr>
+        </thead>
+        <tbody id="monthlyBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span>agy-usage (local data, zero telemetry)</span>
+    <span id="generatedAt"></span>
+  </div>
+</div>
+
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+const DATA = __PAYLOAD_JSON__;
+const INITIAL_SOURCE = __INITIAL_SOURCE__;
+const INITIAL_RANGE = __INITIAL_RANGE__;
+const INITIAL_MONTH = __INITIAL_MONTH__;
+const TODAY_ISO = __TODAY_ISO__;
+const GENERATED_AT = __GENERATED_AT__;
+
+const MONTH_NAMES = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+
+let state = {
+  source: INITIAL_SOURCE,
+  range: INITIAL_RANGE,
+  month: INITIAL_MONTH,
+};
+
+function fmtTokens(n) {
+  n = Number(n || 0);
+  if (n >= 1e9) {
+    const v = n / 1e9;
+    return v < 10 ? v.toFixed(1) + "B" : Math.round(v) + "B";
+  }
+  if (n >= 1e6) {
+    const v = n / 1e6;
+    if (v >= 100) return Math.round(v) + "M";
+    if (v >= 10) return v.toFixed(1) + "M";
+    return Math.abs(v - Math.round(v)) >= 0.05 ? v.toFixed(1) + "M" : Math.round(v) + "M";
+  }
+  if (n >= 1e3) {
+    const v = n / 1e3;
+    return v >= 10 ? Math.round(v) + "k" : v.toFixed(1) + "k";
+  }
+  return String(Math.round(n));
+}
+
+function fmtUsd(v) {
+  v = Number(v || 0);
+  return "$" + v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function fmtDur(s) {
+  s = Math.max(0, Math.round(Number(s || 0)));
+  if (s >= 3600) {
+    return Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m";
+  }
+  if (s >= 60) return Math.floor(s / 60) + "m";
+  return s + "s";
+}
+
+function parseIso(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function toIso(dt) {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, "0");
+  const d = String(dt.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function addDays(dt, n) {
+  const c = new Date(dt.getTime());
+  c.setDate(c.getDate() + n);
+  return c;
+}
+
+function getBounds(srcData) {
+  const today = parseIso(TODAY_ISO);
+  const allDays = Object.keys(srcData.days).sort();
+  if (state.month) {
+    const [y, m] = state.month.split("-").map(Number);
+    const start = new Date(y, m - 1, 1);
+    const end = new Date(y, m, 0);
+    return { start, end: end > today && start <= today ? today : end };
+  }
+  if (state.range === "7d") return { start: addDays(today, -6), end: today };
+  if (state.range === "30d") return { start: addDays(today, -29), end: today };
+  if (allDays.length === 0) return { start: addDays(today, -29), end: today };
+  const s = parseIso(allDays[0]);
+  const last = parseIso(allDays[allDays.length - 1]);
+  return { start: s, end: last > today ? last : today };
+}
+
+function computeStats(srcData, start, end) {
+  let inp = 0, out = 0, cr = 0, cw = 0, msgs = 0, steps = 0, cost = 0;
+  const sessions = new Set();
+  const models = {};
+  const activeDates = [];
+  let totalDays = 0;
+
+  for (let d = new Date(start.getTime()); d <= end; d = addDays(d, 1)) {
+    totalDays += 1;
+    const iso = toIso(d);
+    const b = srcData.days[iso];
+    if (!b) continue;
+    if (b.i + b.o + b.cr + b.m > 0) activeDates.push(iso);
+    inp += b.i; out += b.o; cr += b.cr; cw += b.cw;
+    msgs += b.m; steps += b.st; cost += b.c;
+    for (const si of b.s) sessions.add(si);
+    for (const [m, arr] of Object.entries(b.md)) {
+      if (!models[m]) models[m] = [0, 0, 0, 0, 0, 0];
+      for (let k = 0; k < 6; k++) models[m][k] += arr[k];
+    }
+  }
+
+  let effectiveModels = models;
+  let inclCache = !!srcData.daily_tokens_include_cache;
+  if (state.range === "all" && !state.month && srcData.model_override) {
+    effectiveModels = srcData.model_override;
+    inp = 0; out = 0; cr = 0; cw = 0; cost = 0;
+    for (const arr of Object.values(effectiveModels)) {
+      inp += arr[0]; out += arr[1]; cr += arr[2]; cw += arr[3]; cost += arr[5];
+    }
+    inclCache = false;
+  }
+
+  const activeSet = new Set(activeDates);
+  let streak = 0;
+  let probe = new Date(end.getTime());
+  if (!activeSet.has(toIso(probe)) && activeSet.has(toIso(addDays(probe, -1)))) {
+    probe = addDays(probe, -1);
+  }
+  while (probe >= start && activeSet.has(toIso(probe))) {
+    streak += 1;
+    probe = addDays(probe, -1);
+  }
+
+  let best = 0, run = 0, prev = null;
+  for (const iso of activeDates.sort()) {
+    const dt = parseIso(iso);
+    if (prev && Math.round((dt - prev) / 86400000) === 1) run += 1;
+    else run = 1;
+    if (run > best) best = run;
+    prev = dt;
+  }
+
+  let longest = 0;
+  for (const si of sessions) {
+    const dur = srcData.durations[String(si)] || 0;
+    if (dur > longest) longest = dur;
+  }
+
+  const modelRows = Object.entries(effectiveModels)
+    .map(([name, arr]) => ({
+      name,
+      input: arr[0], output: arr[1], cache: arr[2], cw: arr[3],
+      steps: arr[4], cost: arr[5], tokens: arr[0] + arr[1],
+    }))
+    .sort((a, b) => (b.tokens - a.tokens) || (b.steps - a.steps));
+
+  const known = modelRows.filter((m) => m.name !== "unknown");
+  const favorite = known.length ? known[0].name : (modelRows.length ? modelRows[0].name : "-");
+
+  return {
+    inp, out, tokens: inp + out, cr, cw, msgs, steps, cost,
+    sessions: sessions.size,
+    totalDays, activeDays: activeDates.length,
+    streak, best, longest,
+    favorite, models: modelRows, inclCache,
+  };
+}
+
+function computeMonthly(srcData) {
+  const map = {};
+  for (const [iso, b] of Object.entries(srcData.days)) {
+    const ym = iso.slice(0, 7);
+    if (!map[ym]) map[ym] = { month: ym, inp: 0, out: 0, cr: 0, msgs: 0, cost: 0, sessions: new Set() };
+    const m = map[ym];
+    m.inp += b.i; m.out += b.o; m.cr += b.cr; m.msgs += b.m; m.cost += b.c;
+    for (const si of b.s) m.sessions.add(si);
+  }
+  return Object.values(map)
+    .map((m) => ({
+      month: m.month,
+      tokens: m.inp + m.out,
+      inp: m.inp, out: m.out, cr: m.cr, msgs: m.msgs,
+      sessions: m.sessions.size, cost: m.cost,
+    }))
+    .sort((a, b) => b.month.localeCompare(a.month));
+}
+
+function showTip(ev, iso, b) {
+  const tip = document.getElementById("tooltip");
+  tip.textContent = "";
+  const dt = document.createElement("div");
+  dt.className = "tt-date";
+  dt.textContent = iso;
+  tip.appendChild(dt);
+
+  const lines = b
+    ? [
+        `Tokens: ${fmtTokens(b.i + b.o)} (in ${fmtTokens(b.i)} / out ${fmtTokens(b.o)})`,
+        `Cache read: ${fmtTokens(b.cr)}`,
+        `Sessions: ${b.s.length} | Msgs: ${b.m}`,
+        `Est. API: ${fmtUsd(b.c)}`,
+      ]
+    : ["No activity"];
+  for (const l of lines) {
+    const row = document.createElement("div");
+    row.textContent = l;
+    tip.appendChild(row);
+  }
+  tip.style.display = "block";
+  const x = Math.min(window.innerWidth - tip.offsetWidth - 12, ev.clientX + 12);
+  const y = Math.min(window.innerHeight - tip.offsetHeight - 12, ev.clientY + 12);
+  tip.style.left = Math.max(8, x) + "px";
+  tip.style.top = Math.max(8, y) + "px";
+}
+
+function hideTip() {
+  document.getElementById("tooltip").style.display = "none";
+}
+
+function renderHeatmap(srcData, start, end) {
+  const grid = document.getElementById("heatmapGrid");
+  const months = document.getElementById("heatmapMonths");
+  grid.textContent = "";
+  months.textContent = "";
+
+  const today = parseIso(TODAY_ISO);
+  const allDays = Object.keys(srcData.days).sort();
+  let anchorEnd = end > today ? end : today;
+  if (state.range === "all" && !state.month && allDays.length) {
+    const lastActive = parseIso(allDays[allDays.length - 1]);
+    if ((anchorEnd - lastActive) / 86400000 > 14) anchorEnd = lastActive;
+  }
+  const displayEnd = state.month ? end : anchorEnd;
+  const minWeeks = 18;
+  const rawWeeks = Math.ceil(((displayEnd - start) / 86400000 + 7) / 7);
+  const weeks = (state.range === "all" && !state.month) ? Math.max(minWeeks, Math.min(54, rawWeeks)) : minWeeks;
+
+  const endDow = displayEnd.getDay(); // 0=Sun..6=Sat
+  const lastColStart = addDays(displayEnd, -endDow);
+  const firstColStart = addDays(lastColStart, -(weeks - 1) * 7);
+
+  const vals = [];
+  for (let w = 0; w < weeks; w++) {
+    for (let r = 0; r < 7; r++) {
+      const iso = toIso(addDays(firstColStart, w * 7 + r));
+      const b = srcData.days[iso];
+      if (!b) continue;
+      const v = b.i + b.o + (b.i + b.o === 0 ? b.m : 0);
+      if (v > 0) vals.push(v);
+    }
+  }
+  vals.sort((a, b) => a - b);
+  const q1 = vals.length ? vals[Math.max(0, Math.floor(vals.length * 0.25) - 1)] : 0;
+  const q2 = vals.length ? vals[Math.max(0, Math.floor(vals.length * 0.50) - 1)] : 0;
+  const q3 = vals.length ? vals[Math.max(0, Math.floor(vals.length * 0.75) - 1)] : 0;
+
+  const cellSize = window.innerWidth <= 520 ? 14 : 18;
+  months.style.gridTemplateColumns = `repeat(${weeks}, ${cellSize}px)`;
+  let prevM = -1;
+  for (let w = 0; w < weeks; w++) {
+    const colDate = addDays(firstColStart, w * 7);
+    const lbl = document.createElement("div");
+    if (colDate.getMonth() !== prevM) {
+      lbl.textContent = MONTH_NAMES[colDate.getMonth()];
+      prevM = colDate.getMonth();
+    }
+    months.appendChild(lbl);
+  }
+
+  for (let w = 0; w < weeks; w++) {
+    for (let r = 0; r < 7; r++) {
+      const dt = addDays(firstColStart, w * 7 + r);
+      const iso = toIso(dt);
+      const b = srcData.days[iso];
+      const cell = document.createElement("div");
+      cell.className = "cell";
+
+      if (dt > displayEnd) {
+        cell.classList.add("future");
+      } else {
+        const v = b ? (b.i + b.o + (b.i + b.o === 0 ? b.m : 0)) : 0;
+        let lvl = 0;
+        if (v > 0) {
+          if (v <= q1) lvl = 1;
+          else if (v <= q2) lvl = 2;
+          else if (v <= q3) lvl = 3;
+          else lvl = 4;
+        }
+        cell.classList.add("lvl-" + lvl);
+        if (iso === TODAY_ISO) cell.classList.add("today");
+        if (dt < start || dt > end) cell.classList.add("out-range");
+        else cell.classList.add("in-range");
+        cell.addEventListener("mouseenter", (e) => showTip(e, iso, b));
+        cell.addEventListener("mousemove", (e) => showTip(e, iso, b));
+        cell.addEventListener("mouseleave", hideTip);
+      }
+      grid.appendChild(cell);
+    }
+  }
+
+  const wrap = document.getElementById("heatmapWrap");
+  wrap.scrollLeft = wrap.scrollWidth;
+}
+
+function render() {
+  const srcData = DATA[state.source];
+  if (!srcData) return;
+
+  // Source tabs
+  const srcWrap = document.getElementById("sourceTabs");
+  srcWrap.textContent = "";
+  for (const key of Object.keys(DATA)) {
+    const btn = document.createElement("button");
+    btn.className = "src-btn" + (key === state.source ? " active" : "");
+    btn.textContent = DATA[key].label;
+    btn.addEventListener("click", () => {
+      state.source = key;
+      state.month = "";
+      render();
+    });
+    srcWrap.appendChild(btn);
+  }
+  document.getElementById("brandTitle").textContent = srcData.label.toUpperCase() + " USAGE";
+
+  // Monthly dropdown
+  const monthly = computeMonthly(srcData);
+  const sel = document.getElementById("monthSelect");
+  sel.textContent = "";
+  const optAll = document.createElement("option");
+  optAll.value = "";
+  optAll.textContent = "All months";
+  sel.appendChild(optAll);
+  for (const m of monthly) {
+    const opt = document.createElement("option");
+    opt.value = m.month;
+    opt.textContent = `${m.month} (${fmtTokens(m.tokens)})`;
+    if (m.month === state.month) opt.selected = true;
+    sel.appendChild(opt);
+  }
+
+  // Range buttons
+  for (const btn of document.querySelectorAll("#rangeTabs .seg-btn")) {
+    const active = !state.month && btn.dataset.range === state.range;
+    btn.classList.toggle("active", active);
+  }
+
+  const { start, end } = getBounds(srcData);
+  const stats = computeStats(srcData, start, end);
+
+  renderHeatmap(srcData, start, end);
+
+  document.getElementById("kpiTokens").textContent = fmtTokens(stats.tokens);
+  document.getElementById("kpiTokensLbl").textContent = stats.inclCache ? "tokens (incl cache)" : "tokens";
+  document.getElementById("kpiSessions").textContent = stats.sessions.toLocaleString("en-US");
+  document.getElementById("kpiMessages").textContent = stats.msgs.toLocaleString("en-US");
+  document.getElementById("kpiCache").textContent = fmtTokens(stats.cr);
+
+  const meta = document.getElementById("metaLine");
+  meta.textContent = "";
+  const parts = [
+    ["Favorite: ", stats.favorite],
+    [`${stats.activeDays}/${stats.totalDays} active`, ""],
+    [`streak ${stats.streak}d`, ""],
+    [`best ${stats.best}d`, ""],
+    [`longest ${fmtDur(stats.longest)}`, ""],
+  ];
+  parts.forEach(([a, b], i) => {
+    if (i > 0) meta.appendChild(document.createTextNode("  .  "));
+    if (b) {
+      meta.appendChild(document.createTextNode(a));
+      const s = document.createElement("strong");
+      s.textContent = b;
+      meta.appendChild(s);
+    } else {
+      meta.appendChild(document.createTextNode(a));
+    }
+  });
+
+  // Cost & Models
+  document.getElementById("costTotal").textContent = fmtUsd(stats.cost);
+  document.getElementById("modelCount").textContent = String(stats.models.length);
+  const mlist = document.getElementById("modelList");
+  mlist.textContent = "";
+  if (stats.models.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = "No model token records in this range.";
+    mlist.appendChild(empty);
+  } else {
+    const maxTok = Math.max(1, ...stats.models.map((m) => m.tokens));
+    for (const m of stats.models) {
+      const item = document.createElement("div");
+      item.className = "model-item";
+      const top = document.createElement("div");
+      top.className = "model-top";
+      const name = document.createElement("span");
+      name.className = "model-name";
+      name.textContent = m.name;
+      const nums = document.createElement("span");
+      nums.className = "model-nums";
+      nums.textContent = `${fmtTokens(m.tokens)} tok | cache ${fmtTokens(m.cache)} | ${fmtUsd(m.cost)}`;
+      top.appendChild(name);
+      top.appendChild(nums);
+      const bg = document.createElement("div");
+      bg.className = "bar-bg";
+      const fill = document.createElement("div");
+      fill.className = "bar-fill";
+      fill.style.width = Math.max(1, (m.tokens / maxTok) * 100).toFixed(1) + "%";
+      bg.appendChild(fill);
+      item.appendChild(top);
+      item.appendChild(bg);
+      mlist.appendChild(item);
+    }
+  }
+  document.getElementById("sourceNotes").textContent = srcData.notes || "";
+
+  // Monthly bars + table
+  document.getElementById("monthCount").textContent = `${monthly.length} months`;
+  const bars = document.getElementById("monthBars");
+  bars.textContent = "";
+  const ascMonthly = [...monthly].reverse().slice(-12);
+  const maxMTok = Math.max(1, ...ascMonthly.map((m) => m.tokens));
+  for (const m of ascMonthly) {
+    const col = document.createElement("div");
+    col.className = "mbar-col" + (m.month === state.month ? " selected" : "");
+    col.addEventListener("click", () => {
+      state.month = state.month === m.month ? "" : m.month;
+      render();
+    });
+    const top = document.createElement("div");
+    top.className = "mbar-top";
+    top.textContent = fmtTokens(m.tokens);
+    const bar = document.createElement("div");
+    bar.className = "mbar";
+    bar.style.height = Math.max(4, Math.round((m.tokens / maxMTok) * 58)) + "px";
+    const lbl = document.createElement("div");
+    lbl.className = "mbar-lbl";
+    lbl.textContent = MONTH_NAMES[Number(m.month.slice(5, 7)) - 1] + " " + m.month.slice(2, 4);
+    col.appendChild(top);
+    col.appendChild(bar);
+    col.appendChild(lbl);
+    bars.appendChild(col);
+  }
+
+  const tbody = document.getElementById("monthlyBody");
+  tbody.textContent = "";
+  for (const m of monthly) {
+    const tr = document.createElement("tr");
+    tr.className = "monthly-row" + (m.month === state.month ? " selected" : "");
+    tr.addEventListener("click", () => {
+      state.month = state.month === m.month ? "" : m.month;
+      render();
+    });
+    const vals = [m.month, m.sessions, m.msgs, fmtTokens(m.inp), fmtTokens(m.out), fmtTokens(m.cr), fmtUsd(m.cost)];
+    for (const v of vals) {
+      const td = document.createElement("td");
+      td.textContent = String(v);
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+
+  document.getElementById("generatedAt").textContent = GENERATED_AT;
+}
+
+for (const btn of document.querySelectorAll("#rangeTabs .seg-btn")) {
+  btn.addEventListener("click", () => {
+    state.month = "";
+    state.range = btn.dataset.range;
+    render();
+  });
+}
+
+document.getElementById("monthSelect").addEventListener("change", (e) => {
+  state.month = e.target.value;
+  render();
+});
+
+document.getElementById("exportBtn").addEventListener("click", () => {
+  const srcData = DATA[state.source];
+  const { start, end } = getBounds(srcData);
+  const blob = new Blob([JSON.stringify({
+    source: state.source,
+    range: state.month || state.range,
+    start: toIso(start),
+    end: toIso(end),
+    stats: computeStats(srcData, start, end),
+    monthly: computeMonthly(srcData),
+  }, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `usage-${state.source}-${state.month || state.range}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+render();
+</script>
+</body>
+</html>
+"""
+
+
+def build_html(sources_payload: dict, initial_source: str, initial_range: str, initial_month: str) -> str:
+    compact = {k: _compact_payload_for_web(v) for k, v in sources_payload.items()}
+    safe_json = json.dumps(compact, separators=(",", ":")).replace("</", "<\\/")
+    now = datetime.datetime.now(LOCAL_TZ)
+    return (
+        HTML_TEMPLATE
+        .replace("__PAYLOAD_JSON__", safe_json)
+        .replace("__INITIAL_SOURCE__", json.dumps(initial_source))
+        .replace("__INITIAL_RANGE__", json.dumps(initial_range))
+        .replace("__INITIAL_MONTH__", json.dumps(initial_month))
+        .replace("__TODAY_ISO__", json.dumps(now.date().isoformat()))
+        .replace("__GENERATED_AT__", json.dumps(now.strftime("%Y-%m-%d %H:%M %Z")))
+    )
+
+
+def serve_web(html_bytes: bytes, port: int = 0, open_browser: bool = True):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path in ("/", "/index.html"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(html_bytes)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(html_bytes)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def log_message(self, format, *args):
+            return
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    host, actual_port = server.server_address
+    url = f"http://{host}:{actual_port}/"
+    print(f"Serving usage dashboard at {url} (Ctrl+C to stop)")
+    if open_browser:
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    finally:
+        server.server_close()
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="agy-usage",
+        description="Track monthly token usage, sessions, cache reads, streaks, and est. API cost.",
+    )
+    parser.add_argument(
+        "--source",
+        choices=["agy", "opencode", "claude", "all"],
+        default="agy",
+        help="Primary data source (default: agy).",
+    )
+    parser.add_argument(
+        "--range",
+        dest="range_key",
+        default="30d",
+        help="Time range: 7d, 30d, all, or Nd (default: 30d).",
+    )
+    parser.add_argument(
+        "--month",
+        default="",
+        help="Filter a specific month (YYYY-MM).",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print JSON summary instead of terminal dashboard.",
+    )
+    parser.add_argument(
+        "--html",
+        metavar="PATH",
+        help="Write self-contained HTML dashboard to PATH.",
+    )
+    parser.add_argument(
+        "--web",
+        action="store_true",
+        help="Serve interactive dark-mode dashboard on 127.0.0.1.",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="Port for --web (default: auto).",
+    )
+    parser.add_argument(
+        "--no-open",
+        action="store_true",
+        help="Do not auto-open browser for --web.",
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Bypass local incremental cache and re-scan sources.",
+    )
+    args = parser.parse_args()
+
+    if args.month:
+        try:
+            datetime.datetime.strptime(args.month, "%Y-%m")
+        except ValueError:
+            sys.exit(f"Invalid --month value '{args.month}'. Expected YYYY-MM.")
+
+    use_cache = not args.no_cache
+    if args.web or args.html:
+        sources_payload = {
+            "agy": load_agy_source(use_cache),
+            "opencode": load_opencode_source(use_cache),
+            "claude": load_claude_source(use_cache),
+            "all": load_all_sources(use_cache),
+        }
+        page = build_html(
+            sources_payload,
+            initial_source=args.source,
+            initial_range=args.range_key if args.range_key in ("7d", "30d", "all") else "30d",
+            initial_month=args.month,
+        )
+        if args.html:
+            out_path = Path(args.html).expanduser()
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(page, encoding="utf-8")
+            print(f"Saved HTML dashboard to {out_path}")
+        if args.web:
+            serve_web(page.encode("utf-8"), port=args.port, open_browser=not args.no_open)
+        return
+
+    payload = load_source(args.source, use_cache=use_cache)
+    summary = compute_summary(payload, range_key=args.range_key, month_filter=args.month)
+    if args.json:
+        print(json.dumps(summary, indent=2))
+    else:
+        print_terminal(summary, payload)
+
+
+if __name__ == "__main__":
+    main()

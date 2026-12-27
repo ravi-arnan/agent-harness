@@ -6,6 +6,7 @@ profiles/**/*.local.*
 *.key
 *.pem
 secrets/
+layer-ecc/skills/synced/
 
 # Never commit a backup of a real config.
 *.bak
